@@ -1,0 +1,3 @@
+uid=8543332042
+password=SPY_GLORY_D0wf3DKK
+region=ME
