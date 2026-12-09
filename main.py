@@ -845,7 +845,7 @@ async def friend_hook(bot, cmd, args, sender_uid, private):
             return True
         await ack(messages.t("friend_working", text="جاري إرسال الرسالة..."))
         text_msg = " ".join(args[1:])
-        ok, text = await _with_main(lambda b: b.msg_team(args[0], text_msg))
+        ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg))
         await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
         return True
 
@@ -854,7 +854,7 @@ async def friend_hook(bot, cmd, args, sender_uid, private):
             await to_sender(messages.t("friend_usage_ghost"))
             return True
         await ack(messages.t("friend_working", text="جاري إرسال الشبح..."))
-        ok, text = await _with_main(lambda b: b.ghost(args[0]))
+        ok, text = await _with_any(lambda b: b.ghost(args[0]))
         await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
         return True
 
@@ -987,6 +987,45 @@ async def _main_maintainer():
             logging.warning("main maintainer: %s", ex)
         await asyncio.sleep(30)
 
+_task_seq = [0]
+
+async def _with_any(fn, wait=20):
+    """للأوامر الجديدة (/ghost /msg): ياخذ حساب من حسابات الموسيقى (نفس اللي ينجح معه /music)،
+    ولو ما توفر أو فشل الانضمام يجرب الحساب الأساسي. يرجع (نجح, رسالة)"""
+    last = "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
+    if pool.accounts and not admin.at_capacity():
+        _task_seq[0] += 1
+        tid = -_task_seq[0]                       # مفتاح وهمي ما يتعارض مع ايدي تيليجرام
+        bot = None
+        try:
+            bot, err = await _new_bot(tid)
+            if bot:
+                bot.persistent = False
+                bot.quiet = True
+                ok, text = await fn(bot)
+                if ok:
+                    return ok, text
+                last = text
+            else:
+                last = ui.clean(err) if err else last
+        except Exception as ex:
+            logging.exception("pool task failed")
+            last = f"خطأ: {type(ex).__name__}: {ex}"
+        finally:
+            squad_bots.pop(tid, None)
+            if bot and not bot.closed:
+                try:
+                    await bot.close()
+                except Exception:
+                    pass
+    if MAIN["acc"]:
+        ok, text = await _with_main(fn, wait)
+        if ok:
+            return ok, text
+        last = text
+    return False, last
+
+
 async def _with_main(fn, wait=20):
     """ينفذ fn(bot) بالحساب الأساسي (مهمة وحدة بنفس الوقت). يرجع (نجح, رسالة)"""
     if not MAIN["acc"]:
@@ -1057,7 +1096,7 @@ async def ghost_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await ui.reply(update.message, ui.usage("/ghost", "‹كود_الفريق›", "/ghost 5592884"))
         return
     msg = await ui.reply(update.message, ui.working("جاري إرسال الشبح", f"الفريق {args[0]}"))
-    ok, text = await _with_main(lambda b: b.ghost(args[0]))
+    ok, text = await _with_any(lambda b: b.ghost(args[0]))
     await ui.edit(msg, ui.ok("تم الشبح", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 
@@ -1068,7 +1107,7 @@ async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     msg = await ui.reply(update.message, ui.working("جاري إرسال الرسالة", f"الفريق {args[0]}"))
     text_msg = " ".join(args[1:])
-    ok, text = await _with_main(lambda b: b.msg_team(args[0], text_msg))
+    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg))
     await ui.edit(msg, ui.ok("تمت الرسالة", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 

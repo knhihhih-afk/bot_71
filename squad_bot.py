@@ -332,7 +332,7 @@ class SquadBot:
             self.voice.start(self.voice_region_id)
         await asyncio.sleep(1.5)
         await self.say(M.t("help"))
-        await self._join_dance()
+        self._spawn(self._join_dance())
 
     async def _join_dance(self):
         """رقصة ترحيب لما البوت يدخل فريق (JOIN_EMOTE: رقم الرقصة، 0 = إيقاف)"""
@@ -340,6 +340,8 @@ class SquadBot:
             eid = int(os.environ.get("JOIN_EMOTE", "909000001"))
             if eid <= 0 or not self.persistent:
                 return
+            await asyncio.sleep(1.0)
+            log.info("join dance: emote %s", eid)
             await self._send_online(await Emote_k(self.uid, eid, self.key, self.iv, self.region))
         except Exception as e:
             log.warning("join dance failed: %s", e)
