@@ -33,7 +33,7 @@ from telegram.ext import (
 log = logging.getLogger("admin")
 
 # ───────────── الإعدادات ─────────────
-REQUIRED_CHANNEL = os.environ.get("REQUIRED_CHANNEL", "@SPY_FF")   # تقدر تحط أكثر من قناة مفصولة بفاصلة
+REQUIRED_CHANNEL = os.environ.get("REQUIRED_CHANNEL", "@LOKY_FF")   # تقدر تحط أكثر من قناة مفصولة بفاصلة
 OWNER_ID = int(os.environ.get("OWNER_ID", "8846021174"))
 MAX_ACTIVE_BOTS = int(os.environ.get("MAX_ACTIVE_BOTS", "15"))   # أقصى عدد جلسات بنفس الوقت
 CONFIG_PATH = os.environ.get("CONFIG_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bot_config.json"))
@@ -521,7 +521,7 @@ async def cmd_channels(update, context):
 # ───────────── إيقاف أمر محدد: /stop اسم_الأمر  و  /enable ─────────────
 # أوامر المستخدمين اللي يجوز إيقافها (الأدمن دايماً يقدر يستخدمها)
 TOGGLEABLE = {"music", "msgmusic", "online", "offline", "play", "resume", "em", "dance", "evo",
-              "team3", "team5", "team6", "3", "5", "6"}
+              "team3", "team5", "team6", "3", "5", "6", "ghost"}
 CMD_ALIASES = {"team": ["team3", "team5", "team6", "3", "5", "6"], "teams": ["team3", "team5", "team6", "3", "5", "6"],
                "dancing": ["em", "dance", "evo"]}
 

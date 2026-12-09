@@ -837,6 +837,15 @@ async def friend_hook(bot, cmd, args, sender_uid, private):
         await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
         return True
 
+    if cmd == "ghost":
+        if not args or not args[0].isdigit():
+            await to_sender(messages.t("friend_usage_ghost"))
+            return True
+        await ack(messages.t("friend_working", text="جاري إرسال الشبح..."))
+        ok, text = await _with_main(lambda b: b.ghost(args[0]))
+        await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
+        return True
+
     if cmd == "evos":
         if sender not in GAME_ADMINS:
             await to_sender(messages.t("friend_no_admin"))
@@ -1030,6 +1039,16 @@ def _make_dance_cmd(evo):
     return _cmd
 
 
+async def ghost_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args
+    if not args or not args[0].isdigit():
+        await ui.reply(update.message, ui.usage("/ghost", "‹كود_الفريق›", "/ghost 5592884"))
+        return
+    msg = await ui.reply(update.message, ui.working("جاري إرسال الشبح", f"الفريق {args[0]}"))
+    ok, text = await _with_main(lambda b: b.ghost(args[0]))
+    await ui.edit(msg, ui.ok("تم الشبح", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
+
+
 async def _run_evos(update, msg, team_code, uid):
     tid = update.effective_user.id
     try:
@@ -1156,6 +1175,7 @@ if __name__ == "__main__":
         app.add_handler(CommandHandler(f"team{_size}", _make_team_cmd(_size)))
         app.add_handler(CommandHandler(str(_size), _make_team_cmd(_size)))
     app.add_handler(CommandHandler("dance", _make_dance_cmd(False)))
+    app.add_handler(CommandHandler("ghost", ghost_command))
     app.add_handler(CommandHandler("evos", evos_command))
     app.add_handler(CommandHandler("co", co_command))
     app.add_handler(CommandHandler("info", info_command))

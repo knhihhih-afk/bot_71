@@ -813,6 +813,11 @@ class SquadBot:
                 await asyncio.sleep(1.0)
         return False
 
+    async def ghost(self, team_code, name=None):
+        """/ghost: يرسل شبح لفريق بالكود (اتصال شات مستقل، ما يلمس حالة البوت)"""
+        import ghost as _ghost
+        return await _ghost.send_ghost(self.login, team_code, name)
+
     async def dance_uids(self, team_code, uids, number, evo=False):
         """يدخل فريق بالكود ويرسل رقصة محددة (برقمها) للاعبين المحددين ثم يطلع"""
         evo_map, single_map = _load_emote_maps()
