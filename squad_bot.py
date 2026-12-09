@@ -586,6 +586,16 @@ class SquadBot:
         try:
             if cmd == "!help":
                 await self.say(M.t("help"))
+            elif cmd == "!ghost":
+                if not self.in_team:
+                    return
+                import ghost as _ghost
+                owner = int(self.owner_uid or self.uid)
+                pkt = _ghost._ghost_pkt(owner, (" ".join(args) or _ghost.GHOST_NAME)[:20], owner, self.key, self.iv,
+                                        head="0515", player_id=owner)
+                for _ in range(3):
+                    await self._send_online(pkt)
+                    await asyncio.sleep(0.15)
             elif cmd == "!msg":
                 if not args:
                     await self.say(fire_text("!msg نص الرسالة"))
@@ -829,21 +839,20 @@ class SquadBot:
             log.warning("make_team failed: %s", e)
             return False, f"خطأ: {e}"
 
-    async def _join_team_code(self, team_code, attempts=3, wait=6.0):
-        """يدخل فريق بالكود ويتأكد من الدخول (يعيد المحاولة). يرجع True/False"""
+    async def _join_team_code(self, team_code, attempts=2, wait=12.0):
+        """يدخل فريق بالكود بنفس طريقة /music (join) ويتأكد من الدخول. يرجع True/False.
+        ما نرسل خروج قبل ما ينتهي الانتظار: التأكيد أحياناً يتأخر وإلغاؤه بدري يفشّل الدخول."""
         for i in range(attempts):
-            self._reset_team()          # نمسح حالة الفريق القديم عشان نلتقط تأكيد الدخول الجديد
-            await self._send_online(await JoinSq_original(str(team_code), self.key, self.iv))
-            try:
-                await asyncio.wait_for(self._joined.wait(), wait)
+            if self.voice_region_id:
+                self._reset_team()      # كان في فريق: نمسح حالته عشان نلتقط تأكيد الدخول الجديد
+            if await self.join(team_code, timeout=wait):
                 return True
-            except asyncio.TimeoutError:
-                log.warning("join team %s: no confirmation (attempt %d/%d)", team_code, i + 1, attempts)
-                try:
-                    await self._send_online(await ExiT(None, self.key, self.iv))
-                except Exception:
-                    pass
-                await asyncio.sleep(1.0)
+            log.warning("join team %s: no confirmation (attempt %d/%d)", team_code, i + 1, attempts)
+            try:
+                await self._send_online(await ExiT(None, self.key, self.iv))
+            except Exception:
+                pass
+            await asyncio.sleep(0.5)
         return False
 
     async def ghost(self, team_code, name=None):
@@ -869,8 +878,8 @@ class SquadBot:
             log.warning("ghost failed: %s", e)
             return False, f"خطأ: {e}"
 
-    async def msg_team(self, team_code, text, count=3):
-        """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (count مرات، حد 10) ثم يطلع"""
+    async def msg_team(self, team_code, text, count=10):
+        """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (الافتراضي 10 مرات، حد 10) ثم يطلع"""
         text = (text or "").strip()[:100]
         if not text:
             return False, "اكتب نص الرسالة"

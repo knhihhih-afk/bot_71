@@ -5,6 +5,7 @@ accounts.py: مخزن حسابات البوت
 وممكن كمان من متغير البيئة ACCOUNTS (أسطر أو فواصل ،  uid:pass).
 كل جلسة تاخذ حساب فاضي، وترجعه لما تخلص.
 """
+import json
 import logging
 import os
 import random
@@ -15,6 +16,8 @@ log = logging.getLogger("accounts")
 BASE = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS_FILE = os.environ.get("ACCOUNTS_FILE", os.path.join(BASE, "accent.txt"))
 DEFAULT_REGION = os.environ.get("FF_REGION", "ME")
+STATE_PATH = os.environ.get("ACCOUNT_STATE_PATH", os.path.join(BASE, "account_state.json"))
+MAX_COOLDOWN = 6 * 3600   # أقصى إيقاف لحساب يفشل دايماً (محظور/كلمة سر غلط)
 MAX_FAILS = 3          # بعد كم فشل تسجيل دخول متتالي نوقف الحساب مؤقتاً
 COOLDOWN = int(os.environ.get("ACCOUNT_COOLDOWN_SECONDS", "300"))   # مدة الإيقاف المؤقت، وبعدها يرجع تلقائياً
 
@@ -37,8 +40,32 @@ class AccountPool:
         self.fails = {}
         self.cool_until = {}        # uid -> وقت رجوع الحساب بعد الإيقاف المؤقت
         self.reserved = set()      # حسابات محجوزة (الحساب الأساسي) ما تدخل المخزن
+        self.strikes = {}           # uid -> كم مرة انوقف (يكبّر مدة الإيقاف: الحساب الميت ما يبطّئ الدخول)
+        self.good = set()           # حسابات سجلت دخول بنجاح (نفضلها عند الاختيار فيدخل البوت أسرع)
         self._next = 0
+        self._load_state()
         self.reload()
+
+    def _load_state(self):
+        try:
+            with open(STATE_PATH, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            now = time.time()
+            self.strikes = {str(k): int(v) for k, v in d.get("strikes", {}).items()}
+            self.good = set(map(str, d.get("good", [])))
+            self.cool_until = {str(k): float(v) for k, v in d.get("cool_until", {}).items() if float(v) > now}
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            log.warning("load account state failed: %s", e)
+
+    def _save_state(self):
+        try:
+            with open(STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump({"strikes": self.strikes, "good": sorted(self.good),
+                           "cool_until": self.cool_until}, f)
+        except Exception as e:
+            log.debug("save account state failed: %s", e)
 
     def reload(self):
         found, seen = [], set()
@@ -84,7 +111,8 @@ class AccountPool:
         free = [a for a in self.usable() if a["uid"] not in self.in_use]
         if not free:
             return None
-        acc = random.choice(free)
+        good = [a for a in free if a["uid"] in self.good]
+        acc = random.choice(good or free)
         self.in_use.add(acc["uid"])
         return acc
 
@@ -92,15 +120,27 @@ class AccountPool:
         self.in_use.discard(str(uid))
 
     def report_ok(self, uid):
-        self.fails.pop(str(uid), None)
-        self.cool_until.pop(str(uid), None)
+        uid = str(uid)
+        self.fails.pop(uid, None)
+        self.cool_until.pop(uid, None)
+        if uid not in self.good or uid in self.strikes:
+            self.good.add(uid)
+            self.strikes.pop(uid, None)
+            self._save_state()
 
     def report_fail(self, uid):
         uid = str(uid)
         self.fails[uid] = self.fails.get(uid, 0) + 1
         if self.fails[uid] >= MAX_FAILS:
-            self.cool_until[uid] = time.time() + COOLDOWN
-            log.warning("account ...%s paused for %ds after %d login failures", uid[-4:], COOLDOWN, self.fails[uid])
+            n = self.strikes.get(uid, 0)
+            wait = min(COOLDOWN * (4 ** n), MAX_COOLDOWN)     # 5د ← 20د ← 80د ← ... ← 6 ساعات
+            self.strikes[uid] = n + 1
+            self.good.discard(uid)
+            self.fails[uid] = 0
+            self.cool_until[uid] = time.time() + wait
+            self._save_state()
+            log.warning("account ...%s paused for %ds (strike %d): login keeps failing, check uid/password or ban",
+                        uid[-4:], wait, n + 1)
 
     def add(self, uid, password):
         acc = parse_line(f"{uid}:{password}")
