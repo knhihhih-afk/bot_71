@@ -1,3 +1,3 @@
-uid=8544632842
-password=SPY_GLORY_t2fjqrah
+uid=8544678427
+password=SPY_GLORY_QJUeBPuL
 region=ME
