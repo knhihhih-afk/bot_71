@@ -521,7 +521,7 @@ async def cmd_channels(update, context):
 # ───────────── إيقاف أمر محدد: /stop اسم_الأمر  و  /enable ─────────────
 # أوامر المستخدمين اللي يجوز إيقافها (الأدمن دايماً يقدر يستخدمها)
 TOGGLEABLE = {"music", "msgmusic", "online", "offline", "play", "resume", "em", "dance", "evo",
-              "team3", "team5", "team6", "3", "5", "6", "ghost"}
+              "team3", "team5", "team6", "3", "5", "6", "ghost", "msg"}
 CMD_ALIASES = {"team": ["team3", "team5", "team6", "3", "5", "6"], "teams": ["team3", "team5", "team6", "3", "5", "6"],
                "dancing": ["em", "dance", "evo"]}
 

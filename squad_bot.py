@@ -157,6 +157,21 @@ def load_all_emote_ids():
     return ids
 
 
+FIRE = ["FF0000", "FF2A00", "FF4500", "FF6A00", "FF8C00", "FFA500", "FFC400", "FFD700", "FFEA00"]
+
+
+def fire_text(text):
+    """يلون النص بتدرج نار (أحمر → برتقالي → أصفر)، حرف حرف"""
+    out, n, i = [], len(FIRE), 0
+    for ch in str(text)[:100]:
+        if ch.isspace():
+            out.append(ch)
+            continue
+        out.append(f"[{FIRE[min(i * n // max(len(text), 1), n - 1)]}]{ch}")
+        i += 1
+    return "[b][c]" + "".join(out)
+
+
 class SquadBot:
     def __init__(self, login, on_close=None, on_joined=None):
         self.login = login
@@ -317,6 +332,17 @@ class SquadBot:
             self.voice.start(self.voice_region_id)
         await asyncio.sleep(1.5)
         await self.say(M.t("help"))
+        await self._join_dance()
+
+    async def _join_dance(self):
+        """رقصة ترحيب لما البوت يدخل فريق (JOIN_EMOTE: رقم الرقصة، 0 = إيقاف)"""
+        try:
+            eid = int(os.environ.get("JOIN_EMOTE", "909000001"))
+            if eid <= 0 or not self.persistent:
+                return
+            await self._send_online(await Emote_k(self.uid, eid, self.key, self.iv, self.region))
+        except Exception as e:
+            log.warning("join dance failed: %s", e)
 
     async def leave(self):
         try:
@@ -558,6 +584,11 @@ class SquadBot:
         try:
             if cmd == "!help":
                 await self.say(M.t("help"))
+            elif cmd == "!msg":
+                if not args:
+                    await self.say(fire_text("!msg نص الرسالة"))
+                    return
+                await self.say(fire_text(" ".join(args)))
             elif cmd == "!play":
                 if not args:
                     await self.say(M.t("play_usage"))
@@ -814,9 +845,49 @@ class SquadBot:
         return False
 
     async def ghost(self, team_code, name=None):
-        """/ghost: يرسل شبح لفريق بالكود (اتصال شات مستقل، ما يلمس حالة البوت)"""
+        """/ghost: يدخل الفريق بنفس طريقة /dance (مؤكدة) ثم يرسل حزمة الشبح ويطلع"""
         import ghost as _ghost
-        return await _ghost.send_ghost(self.login, team_code, name)
+        name = (name or _ghost.GHOST_NAME)[:20]
+        key, iv = self.key, self.iv
+        try:
+            if not await self._join_team_code(team_code):
+                return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
+            await asyncio.sleep(0.7)
+            owner = int(self.owner_uid or team_code)
+            pkt = _ghost._ghost_pkt(int(team_code), name, int(team_code), key, iv,
+                                    head="0515", player_id=owner)
+            for _ in range(3):
+                await self._send_online(pkt)
+                await asyncio.sleep(0.15)
+            await asyncio.sleep(0.5)
+            await self._send_online(await ExiT(None, key, iv))
+            self._reset_team()
+            return True, f"تم إرسال الشبح «{name}» للفريق {team_code}"
+        except Exception as e:
+            log.warning("ghost failed: %s", e)
+            return False, f"خطأ: {e}"
+
+    async def msg_team(self, team_code, text, count=3):
+        """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (count مرات، حد 10) ثم يطلع"""
+        text = (text or "").strip()[:100]
+        if not text:
+            return False, "اكتب نص الرسالة"
+        count = max(1, min(int(count), 10))
+        try:
+            if not await self._join_team_code(team_code):
+                return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
+            await asyncio.sleep(1.5)                     # لين يربط الشات
+            for i in range(count):
+                await self.say(fire_text(text))
+                if i < count - 1:
+                    await asyncio.sleep(0.5)
+            await asyncio.sleep(0.5)
+            await self._send_online(await ExiT(None, self.key, self.iv))
+            self._reset_team()
+            return True, f"تم إرسال الرسالة {count} مرات للفريق {team_code}"
+        except Exception as e:
+            log.warning("msg_team failed: %s", e)
+            return False, f"خطأ: {e}"
 
     async def dance_uids(self, team_code, uids, number, evo=False):
         """يدخل فريق بالكود ويرسل رقصة محددة (برقمها) للاعبين المحددين ثم يطلع"""

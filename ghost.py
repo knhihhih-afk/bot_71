@@ -63,10 +63,11 @@ def _join_pkt(code, key, iv):
     return _wrap(_proto(f), key, iv)
 
 
-def _ghost_pkt(team_id, name, sq, key, iv, lang="en"):
-    f = {1: 61, 2: {1: int(team_id), 2: {1: int(team_id), 2: 1159, 3: name, 5: 12, 6: 9999, 7: 1,
+def _ghost_pkt(team_id, name, sq, key, iv, lang="en", head="0519", player_id=None):
+    pid = int(player_id if player_id is not None else team_id)
+    f = {1: 61, 2: {1: pid, 2: {1: pid, 2: 1159, 3: name, 5: 12, 6: 9999, 7: 1,
                                           8: {2: 1, 3: 1}, 9: 3, 10: lang}, 3: sq}}
-    return _wrap(_proto(f), key, iv)
+    return _wrap(_proto(f), key, iv, head)
 
 
 def _exit_pkt(key, iv):

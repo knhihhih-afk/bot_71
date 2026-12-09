@@ -837,6 +837,18 @@ async def friend_hook(bot, cmd, args, sender_uid, private):
         await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
         return True
 
+    if cmd == "msg":
+        if len(args) < 2 or not args[0].isdigit():
+            if not private:
+                return False                        # !msg نص في شات الفريق يبقى للبوت
+            await to_sender(messages.t("friend_usage_msg"))
+            return True
+        await ack(messages.t("friend_working", text="جاري إرسال الرسالة..."))
+        text_msg = " ".join(args[1:])
+        ok, text = await _with_main(lambda b: b.msg_team(args[0], text_msg))
+        await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
+        return True
+
     if cmd == "ghost":
         if not args or not args[0].isdigit():
             await to_sender(messages.t("friend_usage_ghost"))
@@ -1049,6 +1061,17 @@ async def ghost_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await ui.edit(msg, ui.ok("تم الشبح", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 
+async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args
+    if len(args) < 2 or not args[0].isdigit():
+        await ui.reply(update.message, ui.usage("/msg", "‹كود_الفريق› ‹النص›", "/msg 5592884 هلا"))
+        return
+    msg = await ui.reply(update.message, ui.working("جاري إرسال الرسالة", f"الفريق {args[0]}"))
+    text_msg = " ".join(args[1:])
+    ok, text = await _with_main(lambda b: b.msg_team(args[0], text_msg))
+    await ui.edit(msg, ui.ok("تمت الرسالة", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
+
+
 async def _run_evos(update, msg, team_code, uid):
     tid = update.effective_user.id
     try:
@@ -1176,6 +1199,7 @@ if __name__ == "__main__":
         app.add_handler(CommandHandler(str(_size), _make_team_cmd(_size)))
     app.add_handler(CommandHandler("dance", _make_dance_cmd(False)))
     app.add_handler(CommandHandler("ghost", ghost_command))
+    app.add_handler(CommandHandler("msg", msg_command))
     app.add_handler(CommandHandler("evos", evos_command))
     app.add_handler(CommandHandler("co", co_command))
     app.add_handler(CommandHandler("info", info_command))
