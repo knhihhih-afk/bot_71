@@ -283,7 +283,7 @@ async def music_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if err:
             await ui.edit(msg, ui.err(ui.clean(err)))
             return
-        if not await bot.join(team_code):
+        if not await bot._join_team_code(team_code):
             await bot.close()
             await ui.edit(msg, ui.err("ما قدرت أنضم للفريق", "تأكد من الكود وإن الفريق مفتوح"))
             return
@@ -295,6 +295,38 @@ async def music_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             asyncio.create_task(bot.handle_command("!play " + query))
     except Exception as ex:
         await ui.edit(msg, ui.err("حصل خطأ", str(ex)))
+
+@admin._admin_only
+async def edmsg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/edmsg ‹عدد›: يغير عدد رسائل /msg (الحد الأقصى من MSG_COUNT_MAX، الافتراضي 12)"""
+    if not context.args:
+        await ui.reply(update.message, ui.ok("عدد رسائل /msg", f"الحالي: {_msg_count()}",
+                                             [("⚙️", "الحد الأقصى", str(MSG_COUNT_MAX))], "للتغيير: /edmsg 10"))
+        return
+    arg = context.args[0]
+    if not arg.isdigit() or int(arg) < 1:
+        await ui.reply(update.message, ui.usage("/edmsg", "‹عدد›", "/edmsg 10"))
+        return
+    n = int(arg)
+    if n > MSG_COUNT_MAX:
+        await ui.reply(update.message, ui.err("ما تقدر تعمل أكثر من الحد الأقصى", f"الحد الأقصى {MSG_COUNT_MAX} رسالة"))
+        return
+    admin.cfg()["msg_count"] = n
+    admin.save_cfg()
+    await ui.reply(update.message, ui.ok("تم", f"البوت بيرسل {n} رسالة", [("✉️", "العدد", str(n))]))
+
+
+async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    args = context.args
+    if len(args) < 2 or not args[0].isdigit():
+        await ui.reply(update.message, ui.usage("/msg", "‹كود_الفريق› ‹النص›", "/msg 5592884 هلا"))
+        return
+    msg = await ui.reply(update.message, ui.working("جاري إرسال الرسالة", f"الفريق {args[0]}"))
+    text_msg = " ".join(args[1:])
+    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg, _msg_count()))
+    await ui.edit(msg, ui.ok("تمت الرسالة", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
+
+
 
 async def ai_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/ai <كود_الفريق> ← البوت يدخل الفريق (مثل /music). داخل اللعبة: & كلامك = رد ذكي بالصوت والشات"""
@@ -309,7 +341,7 @@ async def ai_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if err:
             await ui.edit(msg, ui.err(ui.clean(err)))
             return
-        if not await bot.join(team_code):
+        if not await bot._join_team_code(team_code):
             await bot.close()
             await ui.edit(msg, ui.err("ما قدرت أنضم للفريق", "تأكد من الكود وإن الفريق مفتوح"))
             return
@@ -319,18 +351,6 @@ async def ai_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                  "في شات الفريق: & كلامك (يرد عليك بالصوت) · !help"))
     except Exception as ex:
         await ui.edit(msg, ui.err("حصل خطأ", str(ex)))
-
-async def stay_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/stay [off] ← البوت يبقى في اللوبي حتى لو دخلت تدريب"""
-    tid = update.effective_user.id
-    bot = squad_bots.get(tid)
-    if bot is None or getattr(bot, "closed", False):
-        await ui.reply(update.message, ui.err("ما عندك بوت شغال", "ابدأ بـ /music ‹كود_الفريق›"))
-        return
-    off = bool(context.args) and context.args[0].lower() in ("off", "0")
-    bot.stay = not off
-    await ui.reply(update.message, ui.ok("وضع البقاء " + ("شغال" if bot.stay else "متوقف"),
-                   "يبقى البوت في اللوبي حتى لو دخلت تدريب" if bot.stay else "يرجع الخروج التلقائي"))
 
 async def online_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/online ← البوت يبقى أونلاين ويقبل دعوات الفريق"""
@@ -752,7 +772,7 @@ async def msgmusic_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if err:
             await ui.edit(msg, ui.err(ui.clean(err)))
             return
-        if not await bot.join(team_code):
+        if not await bot._join_team_code(team_code):
             await bot.close()
             await ui.edit(msg, ui.err("ما قدرت أنضم للفريق", "تأكد من الكود وإن الفريق مفتوح"))
             return
@@ -949,6 +969,57 @@ async def _main_maintainer():
             logging.warning("main maintainer: %s", ex)
         await asyncio.sleep(30)
 
+MSG_COUNT_MAX = max(1, int(os.environ.get("MSG_COUNT_MAX", "12")))   # الحد الأقصى لعدد رسائل /msg (متغير Railway)
+MSG_COUNT_DEFAULT = 10
+
+
+def _msg_count():
+    try:
+        n = int(admin.cfg().get("msg_count", MSG_COUNT_DEFAULT))
+    except Exception:
+        n = MSG_COUNT_DEFAULT
+    return max(1, min(n, MSG_COUNT_MAX))
+
+
+_task_seq = [0]
+
+async def _with_any(fn, wait=20):
+    """للأوامر الجديدة (/ghost /msg): ياخذ حساب من حسابات الموسيقى (نفس اللي ينجح معه /music)،
+    ولو ما توفر أو فشل الانضمام يجرب الحساب الأساسي. يرجع (نجح, رسالة)"""
+    last = "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
+    if pool.accounts and not admin.at_capacity():
+        _task_seq[0] += 1
+        tid = -_task_seq[0]                       # مفتاح وهمي ما يتعارض مع ايدي تيليجرام
+        bot = None
+        try:
+            bot, err = await _new_bot(tid)
+            if bot:
+                bot.persistent = False
+                bot.quiet = True
+                ok, text = await fn(bot)
+                if ok:
+                    return ok, text
+                last = text
+            else:
+                last = ui.clean(err) if err else last
+        except Exception as ex:
+            logging.exception("pool task failed")
+            last = f"خطأ: {type(ex).__name__}: {ex}"
+        finally:
+            squad_bots.pop(tid, None)
+            if bot and not bot.closed:
+                try:
+                    await bot.close()
+                except Exception:
+                    pass
+    if MAIN["acc"]:
+        ok, text = await _with_main(fn, wait)
+        if ok:
+            return ok, text
+        last = text
+    return False, last
+
+
 async def _with_main(fn, wait=20):
     """ينفذ fn(bot) بالحساب الأساسي (مهمة وحدة بنفس الوقت). يرجع (نجح, رسالة)"""
     if not MAIN["acc"]:
@@ -1128,7 +1199,9 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("play", play_command))
     app.add_handler(CommandHandler("resume", resume_command))
     app.add_handler(CommandHandler("ai", ai_command))
-    app.add_handler(CommandHandler("stay", stay_command))
+    app.add_handler(CommandHandler("msg", msg_command))
+    app.add_handler(CommandHandler("edmsg", edmsg_command))
+    app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("online", online_command))
     app.add_handler(CommandHandler("offline", offline_command))
     app.add_handler(CommandHandler("em", em_command))

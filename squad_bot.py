@@ -157,6 +157,9 @@ def load_all_emote_ids():
     return ids
 
 
+FIRE = ["FF0000", "FF2A00", "FF4500", "FF6A00", "FF8C00", "FFA500", "FFC400", "FFD700", "FFEA00"]
+
+
 class SquadBot:
     def __init__(self, login, on_close=None, on_joined=None):
         self.login = login
@@ -574,15 +577,13 @@ class SquadBot:
         try:
             if cmd == "!help":
                 await self.say(M.t("help"))
+            elif cmd == "!msg":
+                if not args:
+                    await self.say(fire_text("!msg نص الرسالة"))
+                    return
+                await self.say(fire_text(" ".join(args)))
             elif cmd == "!test":
                 await self._beta_test(args)
-            elif cmd == "!stay":
-                if args and args[0].lower() in ("off", "0", "لا", "ايقاف"):
-                    self.stay = False
-                    await self.say("[FF8C00]تم إيقاف وضع البقاء، أطلع لو بقيت لحالي")
-                else:
-                    self.stay = True
-                    await self.say("[00FF7F]✅ وضع البقاء شغال: أبقى في اللوبي وأكمل الأغاني حتى لو دخلت تدريب\n[FFD700]!stay off ← إيقافه")
             elif cmd == "!play":
                 if not args:
                     await self.say(M.t("play_usage"))
@@ -888,6 +889,28 @@ class SquadBot:
                     pass
                 await asyncio.sleep(1.0)
         return False
+
+    async def msg_team(self, team_code, text, count=10):
+        """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (الافتراضي 10 مرات، حد 10) ثم يطلع"""
+        text = (text or "").strip()[:100]
+        if not text:
+            return False, "اكتب نص الرسالة"
+        count = max(1, min(int(count), 50))   # الحد الفعلي يتحكم فيه main (MSG_COUNT_MAX)
+        try:
+            if not await self._join_team_code(team_code):
+                return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
+            await asyncio.sleep(1.5)                     # لين يربط الشات
+            for i in range(count):
+                await self.say(fire_text(text))
+                if i < count - 1:
+                    await asyncio.sleep(0.5)
+            await asyncio.sleep(0.5)
+            await self._send_online(await ExiT(None, self.key, self.iv))
+            self._reset_team()
+            return True, f"تم إرسال الرسالة {count} مرات للفريق {team_code}"
+        except Exception as e:
+            log.warning("msg_team failed: %s", e)
+            return False, f"خطأ: {e}"
 
     async def dance_uids(self, team_code, uids, number, evo=False):
         """يدخل فريق بالكود ويرسل رقصة محددة (برقمها) للاعبين المحددين ثم يطلع"""
