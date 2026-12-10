@@ -978,14 +978,18 @@ async def _main_bot():
 async def _main_maintainer():
     """يخلي الحساب الأساسي متصل وجاهز دايم (ما يقاطع مهمة شغالة)"""
     await asyncio.sleep(3)
+    fails = 0
     while True:
         try:
             if MAIN["acc"] and not _main_lock().locked():
                 async with _main_lock():
-                    await _main_bot()
+                    b = await _main_bot()
+                fails = 0 if b else fails + 1
+                if fails == 3:
+                    logging.error("main account keeps failing to log in (check/replace it in acces.txt); retrying with backoff")
         except Exception as ex:
             logging.warning("main maintainer: %s", ex)
-        await asyncio.sleep(30)
+        await asyncio.sleep(min(30 * (2 ** min(fails, 6)), 1800) if fails else 30)   # حساب ميت: ما نكرر الدخول كل 30 ثانية
 
 _task_seq = [0]
 

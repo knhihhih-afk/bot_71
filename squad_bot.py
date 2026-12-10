@@ -283,14 +283,18 @@ class SquadBot:
 
     async def join(self, team_code, timeout=12):
         self._joined.clear()
+        self._join_dbg = []          # حزم الأونلاين اللي توصل أثناء الانتظار (للتشخيص لو انتهت المهلة)
         self.online_w.write(await JoinSq_original(str(team_code), self.key, self.iv))
         await self.online_w.drain()
         try:
             await asyncio.wait_for(self._joined.wait(), timeout)
             return True
         except asyncio.TimeoutError:
-            log.warning("join team %s timed out (bot %s, online_closing=%s)", team_code, self.uid,
-                        self.online_w.transport.is_closing() if self.online_w else None)
+            log.warning("join team %s timed out (bot %s, online_closing=%s, packets_during_wait=%d)", team_code,
+                        self.uid, self.online_w.transport.is_closing() if self.online_w else None,
+                        len(getattr(self, "_join_dbg", [])))
+            for d in getattr(self, "_join_dbg", [])[:4]:
+                log.warning("JOINDBG %s", d)
             return False
 
     async def _on_joined(self, f5):
@@ -309,6 +313,7 @@ class SquadBot:
         if not self.quiet and (not self._watch_task or self._watch_task.done()):
             self._watch_task = self._spawn(self._watch_loop())
         self._joined.set()
+        self._spawn(self._equip_random_skin())        # "التحول": يلبس سكن عشوائي أول ما يدخل أي فريق
         if self.on_joined:
             try:
                 self.on_joined()
@@ -334,10 +339,30 @@ class SquadBot:
         await self.say(M.t("help"))
         self._spawn(self._join_dance())
 
+    async def _equip_random_skin(self):
+        """منقول من AlliFF_BOT: حزمة 88 على الأونلاين خطوتين (اختيار ثم تأكيد) بسكن عشوائي من skins.json.
+        SKIN_ON_JOIN=0 يوقفه"""
+        try:
+            if os.environ.get("SKIN_ON_JOIN", "1") == "0":
+                return
+            import ghost as _g
+            skin = _g.random_skin_id()
+            await asyncio.sleep(1.0)
+            if self.closed or not self.in_team:
+                return
+            await self._send_online(_g.skin_packet(skin, self.key, self.iv, confirm=False))
+            await asyncio.sleep(4.0)
+            if self.closed or not self.in_team:
+                return
+            await self._send_online(_g.skin_packet(skin, self.key, self.iv, confirm=True))
+            log.info("join skin equipped: %s", skin)
+        except Exception as e:
+            log.warning("join skin failed: %s", e)
+
     async def _join_dance(self):
         """رقصة ترحيب لما البوت يدخل فريق (JOIN_EMOTE: رقم الرقصة، 0 = إيقاف)"""
         try:
-            eid = int(os.environ.get("JOIN_EMOTE", "909000001"))
+            eid = int(os.environ.get("JOIN_EMOTE", "0"))
             if eid <= 0 or not self.persistent:
                 return
             await asyncio.sleep(1.0)
@@ -443,6 +468,12 @@ class SquadBot:
             if os.environ.get("DEBUG_TEAM"):
                 log.info("TEAMPKT keys=%s others=%s alone_since=%s f5=%.700s", sorted(map(str, f5.keys())),
                          sorted(self._others), self._alone_since, json.dumps(f5, ensure_ascii=False, default=str))
+        dbg = getattr(self, "_join_dbg", None)
+        if dbg is not None and len(dbg) < 8:
+            try:
+                dbg.append(f"keys={sorted(map(str, f5.keys()))} {json.dumps(f5, ensure_ascii=False, default=str)[:260]}")
+            except Exception:
+                pass
         # انضممنا لفريق
         if not self.voice_region_id and f5.get("17"):
             await self._on_joined(f5)

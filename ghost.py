@@ -70,6 +70,33 @@ def _ghost_pkt(team_id, name, sq, key, iv, lang="en", head="0519", player_id=Non
     return _wrap(_proto(f), key, iv, head)
 
 
+_SKINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skins.json")
+
+
+def random_skin_id():
+    import json
+    import random
+    try:
+        with open(_SKINS_FILE, "r", encoding="utf-8") as f:
+            ids = [int(str(i.get("Id", "")).strip()) for i in json.load(f)
+                   if isinstance(i, dict) and str(i.get("Id", "")).strip().isdigit()]
+        if ids:
+            return random.choice(ids)
+    except Exception as e:
+        log.warning("skins.json: %s", e)
+    return 1011001
+
+
+def skin_packet(skin_id, key, iv, confirm=False):
+    inner = {1: int(skin_id)}
+    if confirm:
+        inner[2] = 1
+    body = {1: inner}
+    if confirm:
+        body[2] = 2
+    return _wrap(_proto({1: 88, 2: body}), key, iv, "0515")
+
+
 def _exit_pkt(key, iv):
     return _wrap(_proto({1: 7, 2: {1: 0}}), key, iv)
 
