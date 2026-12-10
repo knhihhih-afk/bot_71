@@ -401,6 +401,52 @@ class VoicePlayer:
     async def play(self, url):
         await self._play_yt(url)
 
+    async def speak(self, text: str):
+        """ينطق النص بصوت بنت في مايك الفريق (TTS مجاني)"""
+        import tempfile as _tmp, os as _os, subprocess
+        import tts
+        mp3 = await tts.synth_to_file(text)
+        ogg_path = _tmp.mktemp(suffix='.opus')
+        volume_val = self._volume / 100.0
+        wav_path = _tmp.mktemp(suffix='.wav')
+        def _encode():
+            # نفس سلسلة الموسيقى: wav 16k مع تسوية الصوت، ثم Opus. + فراغ بسيط بالبداية والنهاية عشان ما ينقص أول وآخر الكلام
+            subprocess.run([
+                _ffmpeg_executable(), "-loglevel", "error", "-y", "-i", mp3,
+                "-ar", "16000", "-ac", "1",
+                "-af", f"adelay=400|400,apad=pad_dur=0.5,volume={volume_val},loudnorm=I=-16:TP=-1.5:LRA=11",
+                wav_path
+            ], check=True)
+            subprocess.run([
+                _ffmpeg_executable(), "-loglevel", "error", "-y", "-i", wav_path,
+                "-c:a", "libopus", "-application", "voip",
+                "-b:a", str(self.opus_bitrate), "-vbr", "off",
+                "-frame_duration", "20", "-ar", "16000", "-ac", "1",
+                "-f", "ogg", ogg_path
+            ], check=True)
+            return open(ogg_path, 'rb').read()
+        try:
+            ogg_data = await asyncio.get_running_loop().run_in_executor(None, _encode)
+        finally:
+            for f in (mp3, wav_path, ogg_path):
+                try: _os.unlink(f)
+                except Exception: pass
+        if not self._voice_ip or not self._voice_port:
+            deadline = asyncio.get_running_loop().time() + 20.0
+            while (not self._voice_ip or not self._voice_port) and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.25)
+            if not self._voice_ip or not self._voice_port:
+                raise RuntimeError("voice not connected")
+        if self._udp_task and not self._udp_task.done():
+            self._udp_task.cancel()
+            await asyncio.sleep(0.3)
+        self._current_ogg = ogg_data
+        self._track_title = "TTS"
+        self._track_total_frames = len(list(_ogg_opus_frames_bytes(ogg_data)))
+        self._track_current_frame = 0
+        self._udp_task = asyncio.create_task(
+            self._voice_udp_loop(self._voice_ip, self._voice_port, ogg_data=ogg_data, once=True))
+
     def stop(self):
         for t in (self._udp_task, self._progress_task, self._voice_ping_task, self._voice_connect_task):
             if t and not t.done():
@@ -757,7 +803,7 @@ class VoicePlayer:
                 await asyncio.sleep(10)
         except asyncio.CancelledError:
             pass
-    async def _voice_udp_loop(self, ip: str, port: int, encode_task=None, ogg_data: bytes = None, start_frame: int = 0):
+    async def _voice_udp_loop(self, ip: str, port: int, encode_task=None, ogg_data: bytes = None, start_frame: int = 0, once: bool = False):
         import socket as _sock
         import struct as _st
         import time as _time
@@ -848,6 +894,9 @@ class VoicePlayer:
                 seq = seq_loop
                 ts = ts_loop
                 start_frame = 0
+                if once:
+                    HELLXlog("VOICE", "UDP: finished (once)")
+                    break
                 HELLXlog("VOICE", "UDP: Track finished, restarting...")
         except asyncio.CancelledError:
             HELLXlog("VOICE", "UDP: Stopped (cancelled)")

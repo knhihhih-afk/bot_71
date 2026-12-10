@@ -157,21 +157,6 @@ def load_all_emote_ids():
     return ids
 
 
-FIRE = ["FF0000", "FF2A00", "FF4500", "FF6A00", "FF8C00", "FFA500", "FFC400", "FFD700", "FFEA00"]
-
-
-def fire_text(text):
-    """يلون النص بتدرج نار (أحمر → برتقالي → أصفر)، حرف حرف"""
-    out, n, i = [], len(FIRE), 0
-    for ch in str(text)[:100]:
-        if ch.isspace():
-            out.append(ch)
-            continue
-        out.append(f"[{FIRE[min(i * n // max(len(text), 1), n - 1)]}]{ch}")
-        i += 1
-    return "[b][c]" + "".join(out)
-
-
 class SquadBot:
     def __init__(self, login, on_close=None, on_joined=None):
         self.login = login
@@ -204,6 +189,8 @@ class SquadBot:
         self.voice = None
         self._search_results = []
         self.command_hook = None          # للبوت الصديق: async fn(bot, cmd, args, sender_uid, private) -> True إذا عالج الأمر
+        self.stay = False                 # وضع البقاء: ما يطلع من الفريق لو صاحبه راح تدريب أو الفريق فضي
+        self.allowed_uids = set()         # لو معبّى: البوت يخدم هالأيديات فقط (استخدام شخصي)
         self.quiet = False                # جلسة سريعة (من تيليجرام): بدون ترحيب ولا صوت
         self._others = {}                # لاعبين انكشفوا بالفريق: uid -> آخر مرة انشافوا
         self._roster_sigs = set()        # أشكال الحزم اللي تحمل قائمة الأعضاء (يتعلمها البوت)
@@ -282,23 +269,15 @@ class SquadBot:
         log.info("chat reconnected")
 
     async def join(self, team_code, timeout=12):
-        if self.voice_region_id:
-            # البوت الجاهز يكون عنده حالة فريق قديمة (فريقه الخاص) فيتجاهل تأكيد الدخول الجديد
-            # ويظل ينتظر لين المهلة؛ نمسحها قبل الإرسال عشان يدخل من أول مرة
-            self._reset_team()
         self._joined.clear()
-        self._join_dbg = []          # حزم الأونلاين اللي توصل أثناء الانتظار (للتشخيص لو انتهت المهلة)
         self.online_w.write(await JoinSq_original(str(team_code), self.key, self.iv))
         await self.online_w.drain()
         try:
             await asyncio.wait_for(self._joined.wait(), timeout)
             return True
         except asyncio.TimeoutError:
-            log.warning("join team %s timed out (bot %s, online_closing=%s, packets_during_wait=%d)", team_code,
-                        self.uid, self.online_w.transport.is_closing() if self.online_w else None,
-                        len(getattr(self, "_join_dbg", [])))
-            for d in getattr(self, "_join_dbg", [])[:4]:
-                log.warning("JOINDBG %s", d)
+            log.warning("join team %s timed out (bot %s, online_closing=%s)", team_code, self.uid,
+                        self.online_w.transport.is_closing() if self.online_w else None)
             return False
 
     async def _on_joined(self, f5):
@@ -317,7 +296,6 @@ class SquadBot:
         if not self.quiet and (not self._watch_task or self._watch_task.done()):
             self._watch_task = self._spawn(self._watch_loop())
         self._joined.set()
-        self._spawn(self._equip_random_skin())        # "التحول": يلبس سكن عشوائي أول ما يدخل أي فريق
         if self.on_joined:
             try:
                 self.on_joined()
@@ -340,40 +318,9 @@ class SquadBot:
             self.voice.voice_region_id = None
             self.voice.start(self.voice_region_id)
         await asyncio.sleep(1.5)
-        await self.say(M.t("help"))
-        self._spawn(self._join_dance())
-
-    async def _equip_random_skin(self):
-        """منقول من AlliFF_BOT: حزمة 88 على الأونلاين خطوتين (اختيار ثم تأكيد) بسكن عشوائي من skins.json.
-        SKIN_ON_JOIN=0 يوقفه"""
-        try:
-            if os.environ.get("SKIN_ON_JOIN", "1") == "0":
-                return
-            import ghost as _g
-            skin = _g.random_skin_id()
-            await asyncio.sleep(1.0)
-            if self.closed or not self.in_team:
-                return
-            await self._send_online(_g.skin_packet(skin, self.key, self.iv, confirm=False))
-            await asyncio.sleep(4.0)
-            if self.closed or not self.in_team:
-                return
-            await self._send_online(_g.skin_packet(skin, self.key, self.iv, confirm=True))
-            log.info("join skin equipped: %s", skin)
-        except Exception as e:
-            log.warning("join skin failed: %s", e)
-
-    async def _join_dance(self):
-        """رقصة ترحيب لما البوت يدخل فريق (JOIN_EMOTE: رقم الرقصة، 0 = إيقاف)"""
-        try:
-            eid = int(os.environ.get("JOIN_EMOTE", "0"))
-            if eid <= 0 or not self.persistent:
-                return
-            await asyncio.sleep(1.0)
-            log.info("join dance: emote %s", eid)
-            await self._send_online(await Emote_k(self.uid, eid, self.key, self.iv, self.region))
-        except Exception as e:
-            log.warning("join dance failed: %s", e)
+        await self.say(M.t("welcome"))
+        await asyncio.sleep(1.5)
+        await self.say(M.t("welcome_cmds"))
 
     async def leave(self):
         try:
@@ -457,6 +404,9 @@ class SquadBot:
             return
         # دعوة فريق
         code = f5.get("8")
+        inviter = str(f5.get("1", ""))
+        if self.allowed_uids and inviter not in self.allowed_uids:
+            code = None                               # وضع الاستخدام الشخصي: ندعوات المالك فقط
         if isinstance(code, str) and "_" in code and code != self._last_invite and self.persistent and not self.in_team:
             self._last_invite = code
             try:
@@ -472,12 +422,6 @@ class SquadBot:
             if os.environ.get("DEBUG_TEAM"):
                 log.info("TEAMPKT keys=%s others=%s alone_since=%s f5=%.700s", sorted(map(str, f5.keys())),
                          sorted(self._others), self._alone_since, json.dumps(f5, ensure_ascii=False, default=str))
-        dbg = getattr(self, "_join_dbg", None)
-        if dbg is not None and len(dbg) < 8:
-            try:
-                dbg.append(f"keys={sorted(map(str, f5.keys()))} {json.dumps(f5, ensure_ascii=False, default=str)[:260]}")
-            except Exception:
-                pass
         # انضممنا لفريق
         if not self.voice_region_id and f5.get("17"):
             await self._on_joined(f5)
@@ -519,6 +463,10 @@ class SquadBot:
             while not self.closed and self.in_team:
                 await asyncio.sleep(WATCH_EVERY)
                 now = time.time()
+                if self.stay:
+                    self._alone_since = None
+                    self._last_activity = now
+                    continue
                 if self._alone_since and now - self._alone_since >= ALONE_GRACE:
                     await self._leave_team("alone")
                     return
@@ -605,6 +553,11 @@ class SquadBot:
     # ───────────── الأوامر ─────────────
     async def handle_command(self, message, sender_uid=None):
         msg = message.strip()
+        if self.allowed_uids and str(sender_uid) not in self.allowed_uids:
+            return
+        if msg.startswith("&"):
+            await self._tts_say(msg[1:].strip(), sender_uid)
+            return
         if msg.startswith("/") and not msg.startswith("//"):
             msg = "!" + msg[1:]
         if not msg.startswith("!"):
@@ -621,21 +574,15 @@ class SquadBot:
         try:
             if cmd == "!help":
                 await self.say(M.t("help"))
-            elif cmd == "!ghost":
-                if not self.in_team:
-                    return
-                import ghost as _ghost
-                owner = int(self.owner_uid or self.uid)
-                pkt = _ghost._ghost_pkt(owner, (" ".join(args) or _ghost.GHOST_NAME)[:20], owner, self.key, self.iv,
-                                        head="0515", player_id=owner)
-                for _ in range(3):
-                    await self._send_online(pkt)
-                    await asyncio.sleep(0.15)
-            elif cmd == "!msg":
-                if not args:
-                    await self.say(fire_text("!msg نص الرسالة"))
-                    return
-                await self.say(fire_text(" ".join(args)))
+            elif cmd == "!test":
+                await self._beta_test(args)
+            elif cmd == "!stay":
+                if args and args[0].lower() in ("off", "0", "لا", "ايقاف"):
+                    self.stay = False
+                    await self.say("[FF8C00]تم إيقاف وضع البقاء، أطلع لو بقيت لحالي")
+                else:
+                    self.stay = True
+                    await self.say("[00FF7F]✅ وضع البقاء شغال: أبقى في اللوبي وأكمل الأغاني حتى لو دخلت تدريب\n[FFD700]!stay off ← إيقافه")
             elif cmd == "!play":
                 if not args:
                     await self.say(M.t("play_usage"))
@@ -707,6 +654,57 @@ class SquadBot:
         except Exception as e:
             log.warning("command error [%s]: %s", message[:20], e)
             await self.say(M.t("error_generic"))
+
+    # ── !test (beta): فحص الصوت وقياس الأوقات. نضيف له وظيفة لاحقاً ──
+    async def _beta_test(self, args):
+        v = self.voice
+        t0 = time.time()
+        ip, port = getattr(v, "_voice_ip", None), getattr(v, "_voice_port", None)
+        await self.say(
+            "[FFD700]🧪 !test (beta)\n"
+            f"[00FFFF]الفريق: {'نعم' if self.in_team else 'لا'}  ·  وضع البقاء: {'شغال' if self.stay else 'متوقف'}\n"
+            f"[00FFFF]الصوت: {'متصل ' + str(ip) + ':' + str(port) if ip and port else 'غير متصل بعد'}\n"
+            f"[00FFFF]جودة الصوت: {getattr(v, 'opus_bitrate', '?')} bps  ·  يشغّل الآن: {'نعم' if self._is_playing() else 'لا'}")
+        if args and args[0].lower() == "say":
+            try:
+                t1 = time.time()
+                await v.speak("اختبار الصوت، واحد اثنين ثلاثة")
+                await self.say(f"[00FF7F]✅ جهز الصوت خلال {time.time() - t1:.1f} ثانية")
+            except Exception as e:
+                await self.say(f"[F52727]❌ فشل اختبار الصوت: {str(e)[:60]}")
+
+    # ── نطق بصوت بنت: & نص ──
+    TTS_MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS", "150"))
+    TTS_COOLDOWN = float(os.environ.get("TTS_COOLDOWN_SECONDS", "4"))
+
+    async def _tts_say(self, text, sender_uid=None):
+        if not self.in_team:
+            return                                   # الصوت يشتغل داخل الفريق فقط
+        if not text:
+            await self.say("[27EBF5]اكتب: & ‹كلامك› وأرد عليك بالصوت")
+            return
+        now = time.time()
+        last = getattr(self, "_tts_last", 0)
+        if now - last < self.TTS_COOLDOWN:
+            return
+        self._tts_last = now
+        self._last_activity = now
+        if len(text) > self.TTS_MAX_CHARS:
+            text = text[:self.TTS_MAX_CHARS]
+        try:
+            if not text.startswith("&"):              # & كلام = رد ذكي ،  && كلام = يكرر نفس الكلام
+                import ai_reply
+                text = await ai_reply.reply(text)
+                if not text:
+                    await self.say("[F52727]❌ الذكاء الاصطناعي ما رد الحين، جرب بعد شوي")
+                    return
+            else:
+                text = text[1:].strip()
+            await self.say("[00FFFF]🤖 " + text)           # يطبع في الشات اللي بيقوله
+            await self.voice.speak(text)
+        except Exception as e:
+            log.warning("tts failed: %s", e)
+            await self.say("[F52727]❌ ما قدرت أنطق الكلام")
 
     # ── موسيقى ──
     async def _play_query(self, query):
@@ -874,66 +872,22 @@ class SquadBot:
             log.warning("make_team failed: %s", e)
             return False, f"خطأ: {e}"
 
-    async def _join_team_code(self, team_code, attempts=2, wait=12.0):
-        """يدخل فريق بالكود بنفس طريقة /music (join) ويتأكد من الدخول. يرجع True/False.
-        ما نرسل خروج قبل ما ينتهي الانتظار: التأكيد أحياناً يتأخر وإلغاؤه بدري يفشّل الدخول."""
+    async def _join_team_code(self, team_code, attempts=3, wait=6.0):
+        """يدخل فريق بالكود ويتأكد من الدخول (يعيد المحاولة). يرجع True/False"""
         for i in range(attempts):
-            if self.voice_region_id:
-                self._reset_team()      # كان في فريق: نمسح حالته عشان نلتقط تأكيد الدخول الجديد
-            if await self.join(team_code, timeout=wait):
-                return True
-            log.warning("join team %s: no confirmation (attempt %d/%d)", team_code, i + 1, attempts)
+            self._reset_team()          # نمسح حالة الفريق القديم عشان نلتقط تأكيد الدخول الجديد
+            await self._send_online(await JoinSq_original(str(team_code), self.key, self.iv))
             try:
-                await self._send_online(await ExiT(None, self.key, self.iv))
-            except Exception:
-                pass
-            await asyncio.sleep(0.5)
+                await asyncio.wait_for(self._joined.wait(), wait)
+                return True
+            except asyncio.TimeoutError:
+                log.warning("join team %s: no confirmation (attempt %d/%d)", team_code, i + 1, attempts)
+                try:
+                    await self._send_online(await ExiT(None, self.key, self.iv))
+                except Exception:
+                    pass
+                await asyncio.sleep(1.0)
         return False
-
-    async def ghost(self, team_code, name=None):
-        """/ghost: يدخل الفريق بنفس طريقة /dance (مؤكدة) ثم يرسل حزمة الشبح ويطلع"""
-        import ghost as _ghost
-        name = (name or _ghost.GHOST_NAME)[:20]
-        key, iv = self.key, self.iv
-        try:
-            if not await self._join_team_code(team_code):
-                return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
-            await asyncio.sleep(0.7)
-            owner = int(self.owner_uid or team_code)
-            pkt = _ghost._ghost_pkt(int(team_code), name, int(team_code), key, iv,
-                                    head="0515", player_id=owner)
-            for _ in range(3):
-                await self._send_online(pkt)
-                await asyncio.sleep(0.15)
-            await asyncio.sleep(0.5)
-            await self._send_online(await ExiT(None, key, iv))
-            self._reset_team()
-            return True, f"تم إرسال الشبح «{name}» للفريق {team_code}"
-        except Exception as e:
-            log.warning("ghost failed: %s", e)
-            return False, f"خطأ: {e}"
-
-    async def msg_team(self, team_code, text, count=10):
-        """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (الافتراضي 10 مرات، حد 10) ثم يطلع"""
-        text = (text or "").strip()[:100]
-        if not text:
-            return False, "اكتب نص الرسالة"
-        count = max(1, min(int(count), 50))   # الحد الفعلي يتحكم فيه main (MSG_COUNT_MAX)
-        try:
-            if not await self._join_team_code(team_code):
-                return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"
-            await asyncio.sleep(1.5)                     # لين يربط الشات
-            for i in range(count):
-                await self.say(fire_text(text))
-                if i < count - 1:
-                    await asyncio.sleep(0.5)
-            await asyncio.sleep(0.5)
-            await self._send_online(await ExiT(None, self.key, self.iv))
-            self._reset_team()
-            return True, f"تم إرسال الرسالة {count} مرات للفريق {team_code}"
-        except Exception as e:
-            log.warning("msg_team failed: %s", e)
-            return False, f"خطأ: {e}"
 
     async def dance_uids(self, team_code, uids, number, evo=False):
         """يدخل فريق بالكود ويرسل رقصة محددة (برقمها) للاعبين المحددين ثم يطلع"""
