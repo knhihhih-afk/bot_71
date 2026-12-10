@@ -282,6 +282,10 @@ class SquadBot:
         log.info("chat reconnected")
 
     async def join(self, team_code, timeout=12):
+        if self.voice_region_id:
+            # البوت الجاهز يكون عنده حالة فريق قديمة (فريقه الخاص) فيتجاهل تأكيد الدخول الجديد
+            # ويظل ينتظر لين المهلة؛ نمسحها قبل الإرسال عشان يدخل من أول مرة
+            self._reset_team()
         self._joined.clear()
         self._join_dbg = []          # حزم الأونلاين اللي توصل أثناء الانتظار (للتشخيص لو انتهت المهلة)
         self.online_w.write(await JoinSq_original(str(team_code), self.key, self.iv))
@@ -914,7 +918,7 @@ class SquadBot:
         text = (text or "").strip()[:100]
         if not text:
             return False, "اكتب نص الرسالة"
-        count = max(1, min(int(count), 10))
+        count = max(1, min(int(count), 50))   # الحد الفعلي يتحكم فيه main (MSG_COUNT_MAX)
         try:
             if not await self._join_team_code(team_code):
                 return False, "ما قدرت أنضم للفريق، تأكد من الكود وإن الفريق مفتوح"

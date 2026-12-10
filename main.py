@@ -845,7 +845,7 @@ async def friend_hook(bot, cmd, args, sender_uid, private):
             return True
         await ack(messages.t("friend_working", text="جاري إرسال الرسالة..."))
         text_msg = " ".join(args[1:])
-        ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg))
+        ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg, _msg_count()))
         await to_sender(messages.t("friend_ok" if ok else "friend_fail", text=text))
         return True
 
@@ -991,6 +991,18 @@ async def _main_maintainer():
             logging.warning("main maintainer: %s", ex)
         await asyncio.sleep(min(30 * (2 ** min(fails, 6)), 1800) if fails else 30)   # حساب ميت: ما نكرر الدخول كل 30 ثانية
 
+MSG_COUNT_MAX = max(1, int(os.environ.get("MSG_COUNT_MAX", "12")))   # الحد الأقصى لعدد رسائل /msg (متغير Railway)
+MSG_COUNT_DEFAULT = 10
+
+
+def _msg_count():
+    try:
+        n = int(admin.cfg().get("msg_count", MSG_COUNT_DEFAULT))
+    except Exception:
+        n = MSG_COUNT_DEFAULT
+    return max(1, min(n, MSG_COUNT_MAX))
+
+
 _task_seq = [0]
 
 async def _with_any(fn, wait=20):
@@ -1104,6 +1116,26 @@ async def ghost_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await ui.edit(msg, ui.ok("تم الشبح", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 
+@admin._admin_only
+async def edmsg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/edmsg ‹عدد›: يغير عدد رسائل /msg (الحد الأقصى من MSG_COUNT_MAX، الافتراضي 12)"""
+    if not context.args:
+        await ui.reply(update.message, ui.ok("عدد رسائل /msg", f"الحالي: {_msg_count()}",
+                                             [("⚙️", "الحد الأقصى", str(MSG_COUNT_MAX))], "للتغيير: /edmsg 10"))
+        return
+    arg = context.args[0]
+    if not arg.isdigit() or int(arg) < 1:
+        await ui.reply(update.message, ui.usage("/edmsg", "‹عدد›", "/edmsg 10"))
+        return
+    n = int(arg)
+    if n > MSG_COUNT_MAX:
+        await ui.reply(update.message, ui.err("ما تقدر تعمل أكثر من الحد الأقصى", f"الحد الأقصى {MSG_COUNT_MAX} رسالة"))
+        return
+    admin.cfg()["msg_count"] = n
+    admin.save_cfg()
+    await ui.reply(update.message, ui.ok("تم", f"البوت بيرسل {n} رسالة", [("✉️", "العدد", str(n))]))
+
+
 async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args
     if len(args) < 2 or not args[0].isdigit():
@@ -1111,7 +1143,7 @@ async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     msg = await ui.reply(update.message, ui.working("جاري إرسال الرسالة", f"الفريق {args[0]}"))
     text_msg = " ".join(args[1:])
-    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg))
+    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg, _msg_count()))
     await ui.edit(msg, ui.ok("تمت الرسالة", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 
@@ -1243,6 +1275,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("dance", _make_dance_cmd(False)))
     app.add_handler(CommandHandler("ghost", ghost_command))
     app.add_handler(CommandHandler("msg", msg_command))
+    app.add_handler(CommandHandler("edmsg", edmsg_command))
     app.add_handler(CommandHandler("evos", evos_command))
     app.add_handler(CommandHandler("co", co_command))
     app.add_handler(CommandHandler("info", info_command))
