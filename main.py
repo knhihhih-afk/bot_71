@@ -938,9 +938,13 @@ async def _main_bot():
         login = await login_engine.do_login(acc["uid"], acc["password"], acc["region"])
     except Exception as ex:
         logging.warning("main account login error: %s", ex)
+        MAIN["status"] = "⚠️ خطأ: " + type(ex).__name__
         return None
     if not login:
+        stage = login_engine.LAST_ERROR.get(str(acc["uid"]), "")
         logging.warning("main account login failed")
+        MAIN["status"] = ("🚫 مرفوض من السيرفر - غالباً مبند أو الباسورد خطأ" if "majorlogin" in stage
+                          else f"⚠️ فشل تسجيل الدخول ({stage or 'غير معروف'})")
         return None
     b = SquadBot(login)
     b.quiet = True
@@ -954,6 +958,7 @@ async def _main_bot():
     b.command_hook = friend_hook  # أوامر البوت الصديق
     b.quiet = False
     MAIN["bot"], MAIN["ts"] = b, time.time()
+    MAIN["status"] = "🟢 يعمل"
     logging.info("main account online: %s (%s)", b.name, b.uid)
     return b
 
@@ -967,7 +972,9 @@ async def _main_maintainer():
                     await _main_bot()
         except Exception as ex:
             logging.warning("main maintainer: %s", ex)
-        await asyncio.sleep(30)
+        # إذا الحساب الأساسي مرفوض ما نعيد المحاولة كل 30 ثانية (كل محاولة تحرق طلب تسجيل دخول)
+        rejected = "🚫" in str(MAIN.get("status", "")) and not MAIN.get("bot")
+        await asyncio.sleep(600 if rejected else 30)
 
 MSG_COUNT_MAX = max(1, int(os.environ.get("MSG_COUNT_MAX", "12")))   # الحد الأقصى لعدد رسائل /msg (متغير Railway)
 MSG_COUNT_DEFAULT = 10
@@ -1160,6 +1167,24 @@ async def _close_all_bots():
 admin.hooks["active"] = lambda: (len(squad_bots), sum(1 for b in squad_bots.values() if b.in_team))
 admin.hooks["close_all"] = _close_all_bots
 admin.hooks["capacity"] = lambda: len(pool.usable())
+
+
+async def _check_account(acc):
+    """فحص حقيقي: تسجيل دخول فعلي (بدون اتصال بالفريق) ويسجل النتيجة في حالة الحساب"""
+    try:
+        login = await _paced_login(acc)
+    except Exception as ex:
+        pool.report_fail(acc["uid"], "error: " + type(ex).__name__)
+        return
+    if login:
+        pool.report_ok(acc["uid"])
+    else:
+        pool.report_fail(acc["uid"])
+        pool.cool_until.pop(acc["uid"], None)    # الفحص ما يوقف الحساب، بس يسجل حالته
+
+
+admin.hooks["check_account"] = _check_account
+admin.hooks["main_status"] = lambda: MAIN.get("status") or ("🟢 يعمل" if MAIN.get("bot") else "⚪ ما انفحص بعد")
 
 async def _post_init(application):
     _APP["app"] = application

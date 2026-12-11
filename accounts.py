@@ -15,6 +15,7 @@ log = logging.getLogger("accounts")
 BASE = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS_FILE = os.environ.get("ACCOUNTS_FILE", os.path.join(BASE, "accent.txt"))
 DEFAULT_REGION = os.environ.get("FF_REGION", "ME")
+HARD_COOLDOWN = int(os.environ.get("ACCOUNT_REJECT_COOLDOWN_SECONDS", "1800"))   # بعد رفض السيرفر للحساب
 MAX_FAILS = 3          # بعد كم فشل تسجيل دخول متتالي نوقف الحساب مؤقتاً
 COOLDOWN = int(os.environ.get("ACCOUNT_COOLDOWN_SECONDS", "300"))   # مدة الإيقاف المؤقت، وبعدها يرجع تلقائياً
 
@@ -35,6 +36,7 @@ class AccountPool:
         self.accounts = []
         self.in_use = set()
         self.fails = {}
+        self.status = {}            # uid -> {ok, stage, t}: آخر نتيجة تسجيل دخول حقيقية
         self.cool_until = {}        # uid -> وقت رجوع الحساب بعد الإيقاف المؤقت
         self.reserved = set()      # حسابات محجوزة (الحساب الأساسي) ما تدخل المخزن
         self._next = 0
@@ -92,12 +94,25 @@ class AccountPool:
         self.in_use.discard(str(uid))
 
     def report_ok(self, uid):
+        self.status[str(uid)] = {"ok": True, "stage": "", "t": time.time()}
         self.fails.pop(str(uid), None)
         self.cool_until.pop(str(uid), None)
 
-    def report_fail(self, uid):
+    def report_fail(self, uid, stage=None):
         uid = str(uid)
+        if stage is None:
+            try:
+                import login_engine
+                stage = login_engine.LAST_ERROR.get(uid, "")
+            except Exception:
+                stage = ""
+        self.status[uid] = {"ok": False, "stage": stage or "", "t": time.time()}
         self.fails[uid] = self.fails.get(uid, 0) + 1
+        if stage and ("majorlogin" in stage or "oauth" in stage):
+            # رفض من السيرفر (مبند أو باسورد خطأ) مو عطل مؤقت: نوقفه مدة طويلة بدل ما نجربه مع كل دخول فيبطّئ البوت
+            self.cool_until[uid] = time.time() + HARD_COOLDOWN
+            log.warning("account ...%s rejected (%s): paused %ds", uid[-4:], stage, HARD_COOLDOWN)
+            return
         if self.fails[uid] >= MAX_FAILS:
             self.cool_until[uid] = time.time() + COOLDOWN
             log.warning("account ...%s paused for %ds after %d login failures", uid[-4:], COOLDOWN, self.fails[uid])

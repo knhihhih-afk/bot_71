@@ -414,20 +414,62 @@ async def cmd_status(update, context):
         f"⏱ مدة التشغيل: {s['uptime']}")
 
 
+def _acc_label(uid):
+    st = pool.status.get(uid)
+    if not st:
+        return "⚪ ما انفحص بعد"
+    ago = int((time.time() - st["t"]) / 60)
+    when = f"قبل {ago} د" if ago else "الآن"
+    if st["ok"]:
+        return f"🟢 يعمل ({when})"
+    s = st.get("stage", "")
+    if "majorlogin" in s:
+        return f"🚫 مرفوض من السيرفر - غالباً مبند أو الباسورد خطأ ({when})"
+    if "oauth" in s:
+        return f"🔑 فشل تسجيل الدخول - الباسورد/الحساب غير صحيح ({when})"
+    return f"⚠️ فشل: {s or 'غير معروف'} ({when})"
+
+
 @_admin_only
 async def cmd_accounts(update, context):
-    st = pool.stats()
-    lines = [f"👤 الحسابات: {st['total']} (شغالة: {st['usable']} • مشغولة: {st['busy']} • فاضية: {st['free']} • معطلة: {st['bad']})"]
+    """/accounts ← آخر حالة حقيقية لكل حساب.  /accounts check ← يجرب تسجيل دخول فعلي لكل حساب فاضي"""
+    if context.args and context.args[0].lower() in ("check", "فحص"):
+        fn = hooks.get("check_account")
+        if not fn:
+            await update.message.reply_text("الفحص غير متاح")
+            return
+        todo = [a for a in pool.accounts if a["uid"] not in pool.in_use]
+        msg = await update.message.reply_text(f"🔎 جاري فحص {len(todo)} حساب (حساب كل ~3 ثواني)...")
+        for a in todo:
+            try:
+                await fn(a)
+            except Exception as e:
+                log.warning("check account failed: %s", e)
+    ok = bad = unk = 0
+    lines = []
     for a in pool.accounts:
         uid = a["uid"]
-        if pool.fails.get(uid, 0) >= 3:
-            flag = "⚠️ معطل"
-        elif uid in pool.in_use:
-            flag = "🔴 مشغول"
+        label = _acc_label(uid)
+        if uid in pool.in_use:
+            label = "🔴 مشغول الآن (" + label.split(" ", 1)[0] + ")"
+        st = pool.status.get(uid)
+        if not st:
+            unk += 1
+        elif st["ok"]:
+            ok += 1
         else:
-            flag = "🟢 فاضي"
-        lines.append(f"{flag}  ...{uid[-6:]}")
-    await update.message.reply_text("\n".join(lines[:60]))
+            bad += 1
+        lines.append(f"{label}  ...{uid[-6:]}")
+    main = hooks.get("main_status")
+    if main:
+        try:
+            lines.append("")
+            lines.append("👑 الحساب الأساسي: " + main())
+        except Exception:
+            pass
+    head = f"👤 الحسابات: {len(pool.accounts)}  ·  🟢 تعمل: {ok}  ·  ❌ معطلة/مبندة: {bad}  ·  ⚪ ما انفحصت: {unk}"
+    tail = "\n\nللفحص الفعلي لكل الحسابات: /accounts check"
+    await update.message.reply_text("\n".join([head, ""] + lines[:60]) + tail)
 
 
 @_admin_only

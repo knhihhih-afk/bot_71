@@ -160,6 +160,19 @@ def load_all_emote_ids():
 FIRE = ["FF0000", "FF2A00", "FF4500", "FF6A00", "FF8C00", "FFA500", "FFC400", "FFD700", "FFEA00"]
 
 
+def fire_text(text):
+    """يلون النص بتدرج نار (أحمر → برتقالي → أصفر)، حرف حرف"""
+    out, n, i = [], len(FIRE), 0
+    for ch in str(text)[:100]:
+        if ch.isspace():
+            out.append(ch)
+            continue
+        out.append(f"[{FIRE[min(i * n // max(len(text), 1), n - 1)]}]{ch}")
+        i += 1
+    return "[b][c]" + "".join(out)
+
+
+
 class SquadBot:
     def __init__(self, login, on_close=None, on_joined=None):
         self.login = login
