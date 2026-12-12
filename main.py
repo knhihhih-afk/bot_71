@@ -328,7 +328,7 @@ async def edspeed_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except ValueError:
         await ui.reply(update.message, ui.usage("/edspeed", "‹ثواني›", "/edspeed 4s"))
         return
-    if v < 0.3:
+    if v < 0.1:
         await ui.reply(update.message, ui.err("أقل فاصل مسموح 0.3 ثانية"))
         return
     if v > SPEED_MESSEGE:
