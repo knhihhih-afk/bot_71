@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import struct
 import time
 
@@ -18,7 +19,7 @@ from proto import HELLXdecode_proto
 from chat_proto import HELLXbuild_auth_startup, HELLXbuild_chat_auth, HELLXbuild_chat_message
 from voice_player import VoicePlayer
 from app_2 import build_ob55_online_auth, JoinSq_original, MahirAccepted
-from xC4 import Emote_k, ExiT, OpEnSq, cHSq, SEnd_InV, xSEndMsg
+from xC4 import Emote_k, ExiT, OpEnSq, cHSq, SEnd_InV, xSEndMsg, CrEaTe_ProTo, GeneRaTePk
 try:
     from Pb2 import DEcwHisPErMsG_pb2
 except Exception:          # ما نوقف البوت لو الملف ناقص
@@ -209,6 +210,9 @@ class SquadBot:
         self.allowed_uids = set()         # لو معبّى: البوت يخدم هالأيديات فقط (استخدام شخصي)
         self.quiet = False                # جلسة سريعة (من تيليجرام): بدون ترحيب ولا صوت
         self._others = {}                # لاعبين انكشفوا بالفريق: uid -> آخر مرة انشافوا
+        self._dance_after = 0.0          # قبل هالوقت ما نرقص لأعضاء جدد (القائمة الأولية)
+        self._last_dance = 0.0
+        self._skin_busy = False
         self._roster_sigs = set()        # أشكال الحزم اللي تحمل قائمة الأعضاء (يتعلمها البوت)
         self._alone_since = None
         self._last_activity = time.time()
@@ -327,6 +331,8 @@ class SquadBot:
             await self.chat_w.drain()
         except Exception as e:
             log.warning("chat auth failed: %s", e)
+        self._dance_after = time.time() + 5
+        self._spawn(self._on_new_player())               # سكن عشوائي ثم رقصة تحول عند كل دخول (حتى مع /msg)
         if self.quiet:
             return
         if self.voice:
@@ -337,6 +343,66 @@ class SquadBot:
         await self.say(M.t("welcome"))
         await asyncio.sleep(1.5)
         await self.say(M.t("welcome_cmds"))
+
+    async def _equip_random_skin(self):
+        """يلبس سكن عشوائي من skins.json (نفس طريقة AlliFF: خطوتين اختيار ثم تأكيد). SKIN_ON_JOIN=0 يوقفه.
+        اللبس يضيع لما يدخل لاعب جديد، فنعيده مع كل لاعب جديد"""
+        if os.environ.get("SKIN_ON_JOIN", "1") == "0" or self._skin_busy:
+            return
+        self._skin_busy = True
+        try:
+            ids = []
+            try:
+                base = os.path.dirname(os.path.abspath(__file__))
+                with open(os.path.join(base, "skins.json"), "r", encoding="utf-8") as f:
+                    ids = [int(i["Id"]) for i in json.load(f) if str(i.get("Id", "")).isdigit()]
+            except Exception as e:
+                log.warning("skins.json: %s", e)
+            if not ids:
+                return
+            skin = random.choice(ids)
+            await asyncio.sleep(1.0)
+            if self.closed or not self.in_team:
+                return
+            p1 = {1: 88, 2: {1: {1: skin}}}
+            await self._send_online(await GeneRaTePk((await CrEaTe_ProTo(p1)).hex(), "0515", self.key, self.iv))
+            await asyncio.sleep(4.0)
+            if self.closed or not self.in_team:
+                return
+            p2 = {1: 88, 2: {1: {1: skin, 2: 1}, 2: 2}}
+            await self._send_online(await GeneRaTePk((await CrEaTe_ProTo(p2)).hex(), "0515", self.key, self.iv))
+            log.info("skin equipped: %s", skin)
+        except Exception as e:
+            log.warning("equip skin failed: %s", e)
+        finally:
+            self._skin_busy = False
+
+    async def _on_new_player(self):
+        """لاعب جديد دخل: السكن/الرقصة تروح، فنعيد سكن جديد ثم رقصة"""
+        await self._equip_random_skin()
+        await self._random_dance(0.5)
+
+    async def _random_dance(self, delay=0.0):
+        """رقصة تحول (إيفو) عشوائية للبوت نفسه. JOIN_DANCE=0 يوقفها. فاصل أدنى 3 ثواني بين رقصتين"""
+        try:
+            if os.environ.get("JOIN_DANCE", "1") == "0":
+                return
+            if delay:
+                await asyncio.sleep(delay)
+            if self.closed or not self.in_team:
+                return
+            now = time.time()
+            if now - self._last_dance < 3:
+                return
+            evo, _ = _load_emote_maps()
+            if not evo:
+                return
+            self._last_dance = now
+            eid = random.choice(list(evo.values()))
+            await self._send_online(await Emote_k(self.uid, eid, self.key, self.iv, self.region))
+            log.info("random evo dance: %s", eid)
+        except Exception as e:
+            log.warning("random dance failed: %s", e)
 
     async def leave(self):
         try:
@@ -450,8 +516,11 @@ class SquadBot:
         sig = tuple(sorted(str(k) for k in f5.keys()))
         now = time.time()
         if others:
+            new = [n for n in others if n not in self._others]
             for n in others:
                 self._others[n] = now
+            if new and now > self._dance_after:
+                self._spawn(self._on_new_player())       # لاعب جديد دخل السكواد: سكن ورقصة جديدة
             self._roster_sigs.add(sig)
             self._alone_since = None
             self._last_activity = now
@@ -903,7 +972,7 @@ class SquadBot:
                 await asyncio.sleep(1.0)
         return False
 
-    async def msg_team(self, team_code, text, count=10):
+    async def msg_team(self, team_code, text, count=10, interval=0.5):
         """يدخل فريق بالكود ويرسل رسالة بألوان نار في شات الفريق (الافتراضي 10 مرات، حد 10) ثم يطلع"""
         text = (text or "").strip()[:100]
         if not text:
@@ -916,7 +985,7 @@ class SquadBot:
             for i in range(count):
                 await self.say(fire_text(text))
                 if i < count - 1:
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(max(0.3, float(interval)))
             await asyncio.sleep(0.5)
             await self._send_online(await ExiT(None, self.key, self.iv))
             self._reset_team()

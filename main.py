@@ -316,6 +316,29 @@ async def edmsg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await ui.reply(update.message, ui.ok("تم", f"البوت بيرسل {n} رسالة", [("✉️", "العدد", str(n))]))
 
 
+@admin._admin_only
+async def edspeed_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/edspeed 4s ← رسالة كل 4 ثواني في /msg (الحد الأقصى من SPEED_MESSEGE، الأدنى 0.3s)"""
+    if not context.args:
+        await ui.reply(update.message, ui.ok("سرعة رسائل /msg", f"رسالة كل {_msg_speed():g} ثانية",
+                                             [("⚙️", "الحد الأقصى", f"{SPEED_MESSEGE:g}s")], "للتغيير: /edspeed 4s"))
+        return
+    try:
+        v = _parse_secs(context.args[0])
+    except ValueError:
+        await ui.reply(update.message, ui.usage("/edspeed", "‹ثواني›", "/edspeed 4s"))
+        return
+    if v < 0.3:
+        await ui.reply(update.message, ui.err("أقل فاصل مسموح 0.3 ثانية"))
+        return
+    if v > SPEED_MESSEGE:
+        await ui.reply(update.message, ui.err("أكثر من الحد الأقصى", f"الحد الأقصى {SPEED_MESSEGE:g} ثواني (SPEED_MESSEGE)"))
+        return
+    admin.cfg()["msg_speed"] = v
+    admin.save_cfg()
+    await ui.reply(update.message, ui.ok("تم", f"رسالة كل {v:g} ثانية", [("⏱", "الفاصل", f"{v:g}s")]))
+
+
 async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args
     if len(args) < 2 or not args[0].isdigit():
@@ -323,7 +346,7 @@ async def msg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     msg = await ui.reply(update.message, ui.working("جاري إرسال الرسالة", f"الفريق {args[0]}"))
     text_msg = " ".join(args[1:])
-    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg, _msg_count()))
+    ok, text = await _with_any(lambda b: b.msg_team(args[0], text_msg, _msg_count(), _msg_speed()))
     await ui.edit(msg, ui.ok("تمت الرسالة", text, [("🏷", "الفريق", args[0])]) if ok else ui.err(text))
 
 
@@ -978,6 +1001,26 @@ async def _main_maintainer():
 
 MSG_COUNT_MAX = max(1, int(os.environ.get("MSG_COUNT_MAX", "12")))   # الحد الأقصى لعدد رسائل /msg (متغير Railway)
 MSG_COUNT_DEFAULT = 10
+SPEED_MESSEGE = max(0.3, float(os.environ.get("SPEED_MESSEGE", "4")))   # الحد الأقصى للفاصل بين الرسائل (ثواني)
+MSG_SPEED_DEFAULT = 0.5
+
+
+def _msg_speed():
+    try:
+        v = float(admin.cfg().get("msg_speed", MSG_SPEED_DEFAULT))
+    except Exception:
+        v = MSG_SPEED_DEFAULT
+    return max(0.3, min(v, SPEED_MESSEGE))
+
+
+def _parse_secs(raw):
+    r = raw.strip().lower().replace("ثانية", "s").replace("ث", "s")
+    mult = 1.0
+    if r.endswith("ms"):
+        r, mult = r[:-2], 0.001
+    elif r.endswith("s"):
+        r = r[:-1]
+    return float(r) * mult
 
 
 def _msg_count():
@@ -1226,6 +1269,7 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("ai", ai_command))
     app.add_handler(CommandHandler("msg", msg_command))
     app.add_handler(CommandHandler("edmsg", edmsg_command))
+    app.add_handler(CommandHandler("edspeed", edspeed_command))
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("online", online_command))
     app.add_handler(CommandHandler("offline", offline_command))
