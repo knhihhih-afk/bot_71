@@ -11,12 +11,13 @@ import os
 import random
 import struct
 import time
+import uuid
 from datetime import datetime
 
 import requests
 import urllib3
 from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad
+from Crypto.Util.Padding import pad, unpad
 
 try:
     from Pb2 import PorTs_pb2
@@ -26,14 +27,25 @@ except Exception:                         # اختياري: للاسم والك�
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 log = logging.getLogger("login")
 
-LOGIN_KEY = b"Yg&tc%DEuh6%Zc^8"
-LOGIN_IV = b"6oyZDr22E3ychjM%"
+# مفاتيح تشفير MajorLogin وحقول بصمة العميل: OB56 (مأخوذة من بوت شغّال على OB56)
+LOGIN_KEY = b'4>!?DMF*4U+:T$.4'
+LOGIN_IV = b'tru1*eN!tIC.b}j~'
 AES_KEY, AES_IV = LOGIN_KEY, LOGIN_IV
+DEFAULT_VER = "1.135.3"
+FIELD_57 = '7428b253defc164018c604a1ebbfebdf'
+FIELD_74 = '/data/app/com.dts.freefireth-IvlePL3CBy1rVOMJGfd-wA==/lib/arm64'
+FIELD_77 = '2005116b63d621a3d42d55a46afff998|/data/app/com.dts.freefireth-IvlePL3CBy1rVOMJGfd-wA==/base.apk'
+FIELD_94 = 'KqsHT60SZJ2vbUIUIKXlL1vAhOPCowY+c96F3FQ1xVV6FLAULrqvG8rcurMU2tygUYH9ae+rcUYyH9rNoJ/pdHo7KP0='
+FIELD_102_HEX = '42501612005d5e004a570f445e07160e4a6e0f020f5d0f7d5c0f7c0b535d6d0f0262'
+FIELD_106 = 'https://dl.ak.freefiremobile.com/live/ABHotUpdates/|https://core-ak.freefiremobile.com/live/ABHotUpdates/|6a424c8e961f5b2ca2bb70259b5a2685'
+FIELD_107 = '1.108e74e66cea27d2'
+FIELD_108_HEX = '47475245010101007a020000cff8833a5bee5906e5491c638e6fa114a744e3e5e131eac82310a768847fb8358a817489c1945625a1344568c754ead36f88f25313b5749eecaaaa3a81f91d6bf2efab57aec61f459261933d46ac0835f156906845d2bf0a36bc2dcbfaecd52f398451f027a960103c56929296c279bb428a2fb877d51a453853da6dae08a5cf7177ff990b78adcf8e13e4ec37ba9d6573f3fcbb33f24c455cdf062fec3ff9c2f920dbec40bd27f1703dbf258c6a335cfcc6a1da0ea6d8f1398c3c30cb71664fda515b81ea574bd5e9d17e0f4893a1fcbc9ad0397476ae29c6181d6bdaaef5139dda6120f23ba15654edbbf9b656ad8892debe8e2ca14be60c59ef8e02af8521c3fc7b6ca72be69a0124992a6149ce372031053a0de911d0b69fdab5eb3111e7bca4214ec70c770dce025496730de0e0674e3a9574872596193b399aa4ac78a77ba91499bb9eddd50d5bb76b74ed9bb34ffddfad145caa8c627e09b1b9845c71a38bc4b8551d706a8bcb7906a1db46a8e28b93110e64aafe19c65fca22871b347a1bb1274ef34aa3dca5a13538039969970023565968470f021627f84062e8d6a86a527fd61e8bf0e5fe6a76a06bf338f4369ab0ebe1f1968d814ced7504ccc7fe6af86bb1eb3a2e243ededc38d72b41b414c398500d3132147b991c589cd1096b1d3d777c2cfae8076f044e1812cdfc645af4eeacaa57ebc8636ae5390c52b7206754ed5674b94cdf124878f56682cfc10b4c9c2695a74afb63a47b106ad76688cf936554d9dca3bcf20da3c5f52842dc7449c32c4323bb748753eb5839303c482e3b25471ab4f75c507354a478f1f0c6cab601d4e63653c5bc756dd5cd687d47b0825bda0b728faef36a9db60cd2e8e2dfe001a94fc5f7773117c13ca7d97ea3578ef3933ce6db8f5394665aebebd4ea34b7e009744519255da18e0e8c11cd3e54'
+CLIENT_FALLBACK = "https://clientbp.ppmainecoonghj.com"
 LOGIN_SERVERS = ["https://loginbp.ppmainecoonghj.com/"]
 
 # حالة النسخة (تتحدث من سيرفر الإصدارات وتنحفظ 10 دقايق)
 login_url = LOGIN_SERVERS[0]
-ob = "OB55"
+ob = "OB56"
 verr = None
 host = "loginbp.ppmainecoonghj.com"
 _ver_ts = 0.0
@@ -49,7 +61,7 @@ def update_version(force=False):
         d = gp("com.dts.freefireth", lang="en", country="ME")
         version = d["version"]
     except Exception:
-        version = "1.132.1"
+        version = DEFAULT_VER
     try:
         x = requests.get(
             "https://version.ggwhitehawk.com/live/ver.php"
@@ -66,7 +78,7 @@ def update_version(force=False):
         host = login_url.split("https://", 1)[1].split("/", 1)[0]
     except Exception:
         login_url = LOGIN_SERVERS[0]
-        ob = "OB55"
+        ob = "OB56"
         verr = version
         host = "loginbp.ppmainecoonghj.com"
     _ver_ts = time.time()
@@ -126,38 +138,29 @@ def Ua():
 	versions=['4.0.18P6','4.0.19P7','4.0.20P1','4.1.0P3','4.1.5P2','4.2.1P8','4.2.3P1','5.0.1B2','5.0.2P4','5.1.0P1','5.2.0B1','5.2.5P3','5.3.0B1','5.3.2P2','5.4.0P1','5.4.3B2','5.5.0P1','5.5.2P3']
 	return random.choice(versions)
 
-def build_login_payload(access_token, open_id):
-    """حمولة MajorLogin (بصمة الجهاز): منقولة من دالة get_jwt اللي أرسلها صاحب المشروع"""
-    P = {}
-    P[3] = time.strftime("%Y-%m-%d %H:%M:%S"); P[4] = "free fire"; P[5] = 1
+def build_login_payload(access_token, open_id, gld=False, device_id=None, client_ip=None):
+    """حمولة MajorLogin لـ OB56 (القالب مطابق لبوت شغّال). gld=True لنسخة GetLoginData."""
     ver = os.environ.get("LOGIN_VERSION", "").strip()
-    P[7] = (verr or "1.132.9") if ver.lower() == "auto" else (ver or "1.132.9")
-    P[8] = "Android OS 14 / API-34 (UP1A.231005.007/V816.0.15.0.UNQMIXM)"
-    P[9] = "Handheld"; P[10] = "Grameenphone"; P[11] = "CarrierDataNetwork"
-    P[12] = 1666; P[13] = 750; P[14] = "352"; P[15] = "ARM64 FP ASIMD AES | 2400 | 8"
-    P[16] = 5563; P[17] = "Mali-G57 MC2"
-    P[18] = "OpenGL ES 3.2 v1.r32p1-01eac0.0a0b917d9265b4c01be9925306306139"
-    P[19] = "Google|9cc73f7a-91f6-40f6-87ec-5b67e597eb8c"; P[20] = "59.152.5.188"
-    P[21] = "en"; P[22] = open_id; P[23] = "8"; P[24] = "Handheld"
-    P[25] = "Xiaomi 2312DRAABI"; P[26] = "BD"; P[29] = access_token; P[30] = 1
-    P[41] = "Grameenphone"; P[42] = "Cellular"
-    P[57] = "7428b253defc164018c604a1ebbfebdf"
-    P[60] = 109685; P[61] = 58294; P[62] = 797; P[63] = 18000; P[64] = 58818; P[65] = 109685
-    P[66] = 58818; P[67] = 109685; P[73] = 2
-    P[74] = "/data/app/~~cqQgpdMykLQEM3odipXatw==/com.dts.freefireth-G6e5yOt1dtuXG5Ambhj18g==/lib/arm64"
-    P[76] = 1
-    P[77] = "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~cqQgpdMykLQEM3odipXatw==/com.dts.freefireth-G6e5yOt1dtuXG5Ambhj18g==/base.apk"
-    P[78] = 3; P[79] = 2; P[81] = "64"; P[83] = "2019121229"; P[85] = 3; P[86] = "OpenGLES2"
-    P[87] = 4095; P[88] = 8
-    P[89] = b"FwQVTgUPX1UaUllDDwcWCRBpWAUOUgsvA1snWlBaO1kFYg=="
-    P[90] = "Dhaka"; P[91] = "C"; P[92] = 8043; P[93] = "android"
-    P[94] = "KqsHT4XbSZhqerDNUhjbS3DxG/4+I62zQU2tZFJN91kBUICAlZ5yujshLKvjlk/KiShfKfis8EeB1PMhFHIodWPncZC4fCHYF3TcTwNj95aWY/S3"
-    P[95] = 111207; P[96] = '{"cur_rate":[60,90,120],"support_etc2":false}'
-    P[97] = 1; P[98] = 1; P[99] = "4"; P[100] = "4"; P[102] = "GQ]        e"; P[103] = 1
-    P[104] = 45174; P[105] = 1
-    P[106] = "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|a4332cb1c1a84e51dd77441e4856ed5a"
-    P[107] = "1.9393e7b8e53e8aeb"
-    return AES.new(LOGIN_KEY, AES.MODE_CBC, LOGIN_IV).encrypt(pad(ProToBuF(P), 16))
+    if ver.lower() == "auto":
+        cv = verr or DEFAULT_VER
+    else:
+        cv = ver or DEFAULT_VER
+    ip = client_ip or "%d.%d.%d.%d" % (random.randint(103, 223), random.randint(10, 250), random.randint(10, 250), random.randint(10, 250))
+    f = {3: time.strftime("%Y-%m-%d %H:%M:%S"), 4: "free fire", 5: 1, 7: cv,
+         8: "Android OS 9 / API-28 (PQ3A.190605.09022056/3793265)", 9: "Handheld", 10: "Verizon", 11: "WIFI",
+         12: 1280, 13: 720, 14: "240", 15: "x86-64 SSE3 SSE4.1 SSE4.2 AVX | 2865 | 4", 16: 7971,
+         17: "Adreno (TM) 750", 18: "OpenGL ES 3.1 v1", 19: device_id or ("Google|%s" % uuid.uuid4()),
+         20: ip, 21: "en", 22: open_id, 23: "4", 24: "Handheld", 25: "Xiaomi 2210132C", 26: "ME",
+         29: access_token, 30: 1, 41: "Verizon", 42: "WIFI", 57: FIELD_57,
+         60: 51606, 61: 48000, 62: 2519, 63: 726, 64: 24030, 65: 28234, 66: 50282, 67: 51606,
+         73: 2, 74: FIELD_74, 76: 1, 77: FIELD_77, 78: 3, 79: 2, 81: "64", 83: "2019121489", 85: 3,
+         86: "OpenGLES2", 87: 4095, 88: 4, 92: 7210, 93: "android", 94: FIELD_94, 95: 21111207,
+         96: '{"cur_rate":null,"support_etc2":false}', 97: 1, 99: "0" if gld else "4", 100: "4",
+         102: bytes.fromhex(FIELD_102_HEX), 104: 43321, 105: 1, 106: FIELD_106, 107: FIELD_107,
+         108: bytes.fromhex(FIELD_108_HEX)}
+    if gld:
+        f[90] = "Cairo"; f[91] = "C"; f[103] = 1
+    return AES.new(LOGIN_KEY, AES.MODE_CBC, LOGIN_IV).encrypt(pad(ProToBuF(f), 16))
 
 
 xAlInAs_build_login_payload = build_login_payload      # اسم قديم للتوافق
@@ -174,6 +177,18 @@ def Strip_MajorLogin_Prefix(body):
 	return body[64:]
 
 def GeT_AccEss(uid,password):
+	# الطريقة الحالية (نفس عميل OB56)
+	try:
+		R=requests.post("https://100067.connect.garena.com/oauth/guest/token/grant",
+			headers={"User-Agent":"GarenaMSDK/4.0.42(Redmi 2404ARN45A ;Android 13;en;IN;app 2.132.0 2019118721;)","Accept":"application/json","Accept-Encoding":"gzip","Connection":"Keep-Alive"},
+			data={"uid":uid,"password":password,"response_type":"token","client_type":"2","client_secret":"2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3","client_id":"100067"},
+			verify=False,timeout=20)
+		if R.status_code==200:
+			J=R.json();d=J.get("data",J)
+			if d.get("access_token") and d.get("open_id"):
+				return {"access_token":d["access_token"],"open_id":d["open_id"]}
+	except Exception:pass
+	# احتياطي: الطريقة القديمة
 	url="https://100067.connect.garena.com/api/v2/oauth/guest/token:grant"
 	headers={"User-Agent":Ua(),"Content-Type":"application/json; charset=utf-8"}
 	R=requests.post(url,headers=headers,json={"client_id":100067,"client_secret":"2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3","client_type":2,"device_id":"","password":password,"response_type":"token","uid":int(uid)},verify=False,timeout=15)
@@ -225,24 +240,34 @@ def xAlInAs_decrypt_major_login(resp):
 	a.url = url
 	return a
 
-def xAlInAs_decrypt_login_data(data):
-	class P: pass
-	p = P()
-	pd = Parse_ProToBuF(data)
-	if not pd: return None
-	
-	def get_val(k):
-		v = pd.get(k)
-		if not v: return None
-		if isinstance(v, list): v = v[0]
-		return v.decode("utf-8", errors="ignore") if isinstance(v, bytes) else str(v)
-
-	op = get_val("14") or get_val(14)
-	cp_ = get_val("32") or get_val(32)
-	if not op or not cp_: return None
-	p.Online_IP_Port = op
-	p.AccountIP_Port = cp_
-	return p
+def xAlInAs_decrypt_login_data(data, key=None, iv=None):
+	"""يرجع كائن فيه عناوين السيرفر + raw (البروتوبف بعد فك التشفير). OB56 قد يرد مشفّر بمفتاح الجلسة."""
+	def _ok(f):
+		return bool(f) and (14 in f or 32 in f or 4 in f)
+	cands = []
+	if key and iv:
+		for off in range(0, max(0, min(64, len(data) - 16))):
+			try:
+				dec = unpad(AES.new(key, AES.MODE_CBC, iv).decrypt(data[off:]), 16)
+			except Exception:
+				continue
+			cands.append(dec)
+	for off in range(0, max(1, min(64, len(data) - 16))):
+		cands.append(data[off:])
+	for raw in cands:
+		pd = Parse_ProToBuF(raw)
+		if not _ok(pd): continue
+		def get_val(k):
+			v = pd.get(k)
+			if not v: return None
+			if isinstance(v, list): v = v[0]
+			return v.decode("utf-8", errors="ignore") if isinstance(v, bytes) else str(v)
+		op = get_val(14); cp_ = get_val(32)
+		if not op or not cp_: continue
+		class P: pass
+		p = P(); p.Online_IP_Port = op; p.AccountIP_Port = cp_; p.raw = raw
+		return p
+	return None
 
 def xAlInAs_read_varint(d, p):
     v = 0
@@ -311,7 +336,10 @@ def _login_sync(uid, password, region):
     if not td or not td.get("access_token") or not td.get("open_id"):
         return _fail(uid, "oauth (بيانات الحساب غلط أو محظور)")
     try:
-        pyl = build_login_payload(td["access_token"], td["open_id"])
+        did = "Google|%s" % uuid.uuid4()
+        fake_ip = "%d.%d.%d.%d" % (random.randint(103, 223), random.randint(10, 250), random.randint(10, 250), random.randint(10, 250))
+        pyl = build_login_payload(td["access_token"], td["open_id"], device_id=did, client_ip=fake_ip)
+        pyl_gld = build_login_payload(td["access_token"], td["open_id"], gld=True, device_id=did, client_ip=fake_ip)
         headers_ml = {
             "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "Accept-Encoding": "identity",
@@ -336,26 +364,46 @@ def _login_sync(uid, password, region):
     if not client_url.startswith(("http://", "https://")):
         client_url = "https://" + client_url
     try:
-        headers_gld = {
-            "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
-            "Accept": "*/*",
-            "Accept-Encoding": "deflate, gzip",
-            "X-GA-SV": str(int(time.time())),
-            "Authorization": f"Bearer {ad.token}",
-            "X-GA": "v1 1",
-            "ReleaseVersion": ob,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "X-Unity-Version": "2018.4.12f1",
-        }
-        r_gld = requests.post(f"{client_url}/GetLoginData", headers=headers_gld, data=pyl,
-                              verify=False, timeout=15)
-    except Exception as e:
-        return _fail(uid, f"getlogindata error: {type(e).__name__}")
-    if r_gld.status_code != 200 or not r_gld.content:
-        return _fail(uid, f"getlogindata http {r_gld.status_code}")
-    ports = xAlInAs_decrypt_login_data(r_gld.content)
-    if not ports or not ports.Online_IP_Port or not ports.AccountIP_Port:
-        return _fail(uid, "getlogindata بدون عناوين السيرفر")
+        requests.post(f"{login_url.rstrip('/')}/Ping", data=AES.new(LOGIN_KEY, AES.MODE_CBC, LOGIN_IV).encrypt(pad(b"", 16)),
+                      headers={"User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+                               "Content-Type": "application/x-www-form-urlencoded", "X-Unity-Version": "2018.4.12f1",
+                               "X-GA-SV": str(int(time.time())), "X-GA": "v1 1", "ReleaseVersion": ob,
+                               "Accept": "*/*", "Accept-Encoding": "deflate, gzip", "Authorization": "Bearer", "Host": host},
+                      verify=False, timeout=10)
+    except Exception:
+        pass
+    r_gld = None
+    ports = None
+    bases = [client_url]
+    if CLIENT_FALLBACK.rstrip("/") not in bases:
+        bases.append(CLIENT_FALLBACK.rstrip("/"))
+    last_http = None
+    for base in bases:
+        try:
+            headers_gld = {
+                "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+                "Accept": "*/*",
+                "Accept-Encoding": "deflate, gzip",
+                "X-GA-SV": str(int(time.time())),
+                "Authorization": f"Bearer {ad.token}",
+                "X-GA": "v1 1",
+                "ReleaseVersion": ob,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Unity-Version": "2018.4.12f1",
+            }
+            rr = requests.post(f"{base}/GetLoginData", headers=headers_gld, data=pyl_gld, verify=False, timeout=15)
+        except Exception as e:
+            last_http = f"error {type(e).__name__}"
+            continue
+        last_http = f"http {rr.status_code}"
+        if rr.status_code != 200 or not rr.content:
+            continue
+        pp = xAlInAs_decrypt_login_data(rr.content, ad.key, ad.iv)
+        if pp and pp.Online_IP_Port and pp.AccountIP_Port:
+            r_gld, ports, client_url = rr, pp, base
+            break
+    if not ports:
+        return _fail(uid, f"getlogindata {last_http or 'بدون عناوين السيرفر'}")
     try:
         oip, oport = ports.Online_IP_Port.split(":")
         cip, cport = ports.AccountIP_Port.split(":")
@@ -365,7 +413,7 @@ def _login_sync(uid, password, region):
     if PorTs_pb2 is not None:
         try:
             p = PorTs_pb2.GetLoginData()
-            p.ParseFromString(r_gld.content)
+            p.ParseFromString(ports.raw)
             name = p.AccountName or name
             clan_id = p.Clan_ID or 0
             clan_data = p.Clan_Compiled_Data or ""
@@ -382,7 +430,7 @@ def _login_sync(uid, password, region):
         "chat_ip": cip, "chat_port": cport,
         "account_name": name, "clan_id": clan_id, "clan_data": clan_data,
         "server_url": client_url,
-        "login_data_raw": r_gld.content,
+        "login_data_raw": ports.raw,
     }
 
 
